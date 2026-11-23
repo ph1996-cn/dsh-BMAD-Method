@@ -456,26 +456,34 @@ async function runList(args, exec, config) {
   if (boot.error) notes.push(`BMAD 自举失败：${boot.error}`)
   if (!patchPath) notes.push('没有解析到 profile 的 cordis.patch.yml（DSH_PROFILE_DIR 未设置），开关会写不进去。')
 
-  return {
+  const result = {
     ...data,
-    patchPath,
     bmadHome: located?.bmadHome ?? resolveBmadHome(config),
     global: located?.global ?? false,
     workspace,
     outputDir,
     notes,
   }
+  // dsh 0.2.2-rc.x 对工具输出做严格 schema 校验：声明成 string 的字段塞 null 会直接
+  // 报 "value.xxx must be a string"，整次调用失败。解析不到补丁、没装 BMAD 时宁可不带字段。
+  if (patchPath) result.patchPath = patchPath
+  for (const key of ['projectRoot', 'bmadDir', 'coreVersion']) {
+    if (result[key] == null) delete result[key]
+  }
+  return result
 }
 
 async function runToggle(args, exec, config) {
   const code = typeof args?.module === 'string' ? args.module.trim() : ''
   const wanted = args?.enabled
+  // 注意：base 里不放 patchPath。dsh 0.2.2-rc.x 会按 output.schema 严格校验，
+  // patchPath 声明成 string，任何 { ...base } 分支带 null 都会被判成非法输出。
+  // 解析到补丁后各分支自己显式给字符串。
   const base = {
     status: 'noop',
     changed: false,
     module: code,
     enabled: false,
-    patchPath: null,
     restartRequired: false,
     notes: [],
   }
@@ -599,7 +607,8 @@ async function runUpdate(args, exec, config) {
     executed: false,
     via: '',
     command: '',
-    exitCode: null,
+    // exitCode 只在确实拿到进程退出码时出现：dsh 会对工具输出做 schema 校验，
+    // 声明成 number 的字段给 null 会被判为不合法（0.2.2-rc.5 起严格校验）。
     projectRoot: targetDir,
     stdoutTail: '',
     stderrTail: '',
@@ -707,7 +716,8 @@ async function runUpdate(args, exec, config) {
     executed: true,
     via: invocation.via,
     command: commandLine,
-    exitCode: result.exitCode,
+    // 超时 / 启动失败时安装器没给出退出码，此时省略字段而不是返回 null
+    ...(typeof result.exitCode === 'number' ? { exitCode: result.exitCode } : {}),
     projectRoot: targetDir,
     stdoutTail: tail(result.stdout, 4000),
     stderrTail: tail(result.stderr, 2000),

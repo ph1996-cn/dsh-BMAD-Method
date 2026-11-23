@@ -665,3 +665,116 @@ test('engines.dsh 每个 0.2.x 段都要有预发布分支，否则 semver 不�
     "dsh.engines.dsh 必须与顶层 engines.dsh 完全一致",
   )
 })
+
+/* --------------------------------------------------- 工具输出要过 output.schema */
+
+// dsh 0.2.2-rc.x 起对工具输出做严格 JSON Schema 校验：声明成 string / number / boolean 的字段
+// 塞 null 会直接判「tool returned invalid output」，整次调用失败（rc.5 上实测过 bmad_update 的 exitCode）。
+// 这里按各工具的 output.schema 把典型分支都过一遍，守住「可选字段宁可不给，也别给 null」。
+function assertSchemaTypes(tools, toolName, value) {
+  const schema = tools.get(toolName)?.output?.schema
+  assert.ok(schema, `${toolName} 应该声明 output.schema`)
+  for (const [key, rule] of Object.entries(schema.properties ?? {})) {
+    if (!Object.hasOwn(value, key) || value[key] === undefined) continue
+    const actual = value[key]
+    switch (rule.type) {
+      case 'string':
+        assert.equal(
+          typeof actual,
+          'string',
+          `${toolName}.${key} 声明为 string，实际是 ${JSON.stringify(actual)}`,
+        )
+        break
+      case 'boolean':
+        assert.equal(
+          typeof actual,
+          'boolean',
+          `${toolName}.${key} 声明为 boolean，实际是 ${JSON.stringify(actual)}`,
+        )
+        break
+      case 'number':
+        assert.equal(
+          typeof actual,
+          'number',
+          `${toolName}.${key} 声明为 number，实际是 ${JSON.stringify(actual)}`,
+        )
+        break
+      case 'array': {
+        assert.ok(
+          Array.isArray(actual),
+          `${toolName}.${key} 声明为 array，实际是 ${JSON.stringify(actual)}`,
+        )
+        const itemType = rule.items?.type
+        if (itemType === 'string') {
+          for (const item of actual) {
+            assert.equal(typeof item, 'string', `${toolName}.${key}[] 的元素应为 string`)
+          }
+        } else if (itemType === 'object') {
+          for (const item of actual) {
+            assert.ok(item && typeof item === 'object', `${toolName}.${key}[] 的元素应为 object`)
+          }
+        }
+        break
+      }
+      default:
+        break
+    }
+  }
+}
+
+test('工具输出每个字段都符合 output.schema：可选字段宁可缺席，也不返回 null', async () => {
+  const box = sandbox()
+  const noBmad = mkdtempSync(join(tmpdir(), 'dsh-bmad-empty-'))
+  // 用文件占住 bmadHome：自举必然失败，locate 的三条路都找不到 _bmad，才测得到「未安装」形态
+  const blocker = join(noBmad, 'not-a-dir')
+  writeFileSync(blocker, 'blocked', 'utf8')
+  const emptyExec = { agent: { session: { header: { cwd: noBmad } } } }
+  try {
+    const tools = controller(box.patchPath)
+    const emptyTools = controller(box.patchPath, { bmadHome: blocker })
+    const list = tools.get('bmad_modules_list')
+    const toggle = tools.get('bmad_module_toggle')
+    const update = tools.get('bmad_update')
+    const emptyList = await emptyTools
+      .get('bmad_modules_list')
+      .execute({ projectRoot: noBmad }, emptyExec)
+
+    const dry = await update.execute({ dryRun: true }, EXEC)
+    assert.equal(dry.status, 'dry-run')
+    assert.ok(
+      !Object.hasOwn(dry, 'exitCode'),
+      'dryRun 没有进程退出码，不该带 exitCode（null 过不了 number 校验）',
+    )
+
+    const branches = [
+      // 已安装 / 找不到 _bmad 两种列表形态
+      ['bmad_modules_list', await list.execute({}, EXEC)],
+      ['bmad_modules_list', emptyList],
+      // 缺 module、enabled 非布尔、core、正常停用、模块不存在
+      ['bmad_module_toggle', await toggle.execute({ enabled: true }, EXEC)],
+      ['bmad_module_toggle', await toggle.execute({ module: 'tea', enabled: 'yes' }, EXEC)],
+      ['bmad_module_toggle', await toggle.execute({ module: 'core', enabled: false }, EXEC)],
+      ['bmad_module_toggle', await toggle.execute({ module: 'tea', enabled: false }, EXEC)],
+      ['bmad_module_toggle', await toggle.execute({ module: 'nope', enabled: false }, EXEC)],
+      ['bmad_update', dry],
+    ]
+    for (const [name, value] of branches) assertSchemaTypes(tools, name, value)
+
+    // 找不到 _bmad 时 installed=false，那几个声明成 string 的字段要整个缺席而不是 null
+    const empty = branches[1][1]
+    assert.equal(empty.installed, false)
+    for (const key of ['projectRoot', 'bmadDir', 'coreVersion']) {
+      assert.ok(
+        !Object.hasOwn(empty, key),
+        `未安装时 ${key} 应省略，实际是 ${JSON.stringify(empty[key])}`,
+      )
+    }
+    // 早退分支不该带 patchPath（runToggle 的 base 里不再放 null）
+    assert.ok(!Object.hasOwn(branches[2][1], 'patchPath'), '缺 module 的分支不该带 patchPath')
+    assert.ok(!Object.hasOwn(branches[3][1], 'patchPath'), 'enabled 非布尔的分支不该带 patchPath')
+    assert.ok(!Object.hasOwn(branches[4][1], 'patchPath'), 'core 不可开关的分支不该带 patchPath')
+  } finally {
+    box.cleanup()
+    rmSync(noBmad, { recursive: true, force: true })
+  }
+})
