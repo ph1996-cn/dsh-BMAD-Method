@@ -326,6 +326,44 @@ test('bmad_update dryRun 只组装命令：带用户名、语言固定简体中�
   }
 })
 
+test('volatile 设置项按 .get() 取值：自举、列表、更新命令和开关都拿到真实字符串', async () => {
+  const box = sandbox()
+  const ws = mkdtempSync(join(tmpdir(), 'dsh-bmad-ws-'))
+  const wsToggle = mkdtempSync(join(tmpdir(), 'dsh-bmad-ws-'))
+  const home = mkdtempSync(join(tmpdir(), 'dsh-bmad-home-'))
+  const ref = (value) => ({ get: () => value })
+  try {
+    const tools = controller(box.patchPath, {
+      bmadHome: home,
+      userName: ref('李雷'),
+      language: ref('English'),
+      outputFolder: ref('_artifacts'),
+    })
+    const exec = { agent: { session: { header: { cwd: ws } } } }
+    const listed = await tools.get('bmad_modules_list').execute({}, exec)
+    assert.equal(listed.installed, true)
+    assert.equal(listed.outputDir, join(ws, '_artifacts'))
+    assert.ok(existsSync(join(ws, '_artifacts')), '列表应按设置项创建自定义输出目录')
+    assert.match(readFileSync(join(home, '_bmad', 'core', 'config.yaml'), 'utf8'), /user_name:\s*李雷/)
+    assert.match(readFileSync(join(home, '_bmad', 'config.user.toml'), 'utf8'), /user_name = "李雷"/)
+
+    const dry = await tools.get('bmad_update').execute({ dryRun: true }, exec)
+    assert.equal(dry.status, 'dry-run')
+    assert.ok(dry.command.includes('--communication-language English'))
+    assert.ok(dry.command.includes('--document-output-language English'))
+    assert.ok(dry.command.includes('--output-folder _artifacts'))
+    assert.ok(!dry.command.includes('[object Object]'), 'volatile 引用不能被直接拼进命令')
+
+    const toggleExec = { agent: { session: { header: { cwd: wsToggle } } } }
+    const toggled = await tools.get('bmad_module_toggle').execute({ module: 'tea', enabled: true }, toggleExec)
+    assert.equal(toggled.status, 'ok')
+    assert.ok(existsSync(join(wsToggle, '_artifacts')), '开关也应按设置项建输出目录')
+  } finally {
+    box.cleanup()
+    for (const dir of [ws, wsToggle, home]) rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('core 是地基模块，不参与开关', async () => {
   const box = sandbox()
   try {

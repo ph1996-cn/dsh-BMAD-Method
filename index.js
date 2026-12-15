@@ -64,6 +64,12 @@ export const Config = z.object({
 
 const text = (value) => [{ type: 'text', text: value }]
 
+/** DSH 把 `.volatile()` 设置项传成响应式引用，取值必须每次调用 `.get()`；普通字符串留给测试与旧宿主。 */
+function configString(value, fallback = '') {
+  const raw = value && typeof value.get === 'function' ? value.get() : value
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : fallback
+}
+
 function sessionCwd(exec) {
   return exec?.agent?.session?.header?.cwd ?? process.cwd()
 }
@@ -200,7 +206,7 @@ async function handleApi(req, res, config) {
 function resolvedUserName(args, config) {
   const fromArgs = typeof args?.userName === 'string' ? args.userName.trim() : ''
   if (fromArgs) return fromArgs
-  const fromConfig = typeof config?.userName === 'string' ? config.userName.trim() : ''
+  const fromConfig = configString(config?.userName)
   return fromConfig || undefined
 }
 
@@ -211,8 +217,8 @@ async function bootstrapBmad(config) {
     const result = await ensureInstalled({
       bmadHome: home,
       userName: resolvedUserName({}, config),
-      language: config?.language ?? DEFAULT_LANGUAGE,
-      outputFolder: config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER,
+      language: configString(config?.language, DEFAULT_LANGUAGE),
+      outputFolder: configString(config?.outputFolder, DEFAULT_OUTPUT_FOLDER),
     })
     return { ...result, home }
   } catch (error) {
@@ -429,7 +435,7 @@ async function runList(args, exec, config) {
   // 工作区输出目录（_bmad-output）：列一次模块就保证它存在
   let outputDir = null
   try {
-    outputDir = ensureOutputDir(workspace, config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER)
+    outputDir = ensureOutputDir(workspace, configString(config?.outputFolder, DEFAULT_OUTPUT_FOLDER))
   } catch {
     outputDir = null
   }
@@ -507,7 +513,7 @@ async function runToggle(args, exec, config) {
   const workspace = exec?.agent?.session?.header?.cwd
   if (workspace) {
     try {
-      ensureOutputDir(workspace, config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER)
+      ensureOutputDir(workspace, configString(config?.outputFolder, DEFAULT_OUTPUT_FOLDER))
     } catch {
       /* 建不了就跳过，安装器/列表里会各自再报 */
     }
@@ -577,9 +583,11 @@ async function runUpdate(args, exec, config) {
   const targetDir = located?.projectRoot ?? resolveBmadHome(config)
   const bmadDir = located?.bmadDir ?? join(targetDir, '_bmad')
   const workspace = sessionCwd(exec)
+  const configuredLanguage = configString(config?.language, DEFAULT_LANGUAGE)
+  const outputFolder = configString(config?.outputFolder, DEFAULT_OUTPUT_FOLDER)
   let outputDir = null
   try {
-    outputDir = ensureOutputDir(workspace, config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER)
+    outputDir = ensureOutputDir(workspace, outputFolder)
   } catch {
     outputDir = null
   }
@@ -600,7 +608,7 @@ async function runUpdate(args, exec, config) {
       .filter((m) => !m.deprecated)
       .map((m) => m.code)
   }
-  const language = args?.language ?? config?.language ?? DEFAULT_LANGUAGE
+  const language = args?.language ?? configuredLanguage
   // 已装过就沿用 manifest.ides；全新安装才需要一个 IDE 值（安装器非交互模式强制要求）
   const tools = resolveTools(bmadDir, DEFAULT_TOOLS)
   const base = {
@@ -628,7 +636,7 @@ async function runUpdate(args, exec, config) {
       tools,
       userName: typeof args?.userName === 'string' && args.userName.trim() ? args.userName.trim() : undefined,
       language,
-      outputFolder: config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER,
+      outputFolder,
     })
   } catch (error) {
     return { ...base, status: 'invalid', notes: [String(error?.message ?? error)] }
@@ -668,7 +676,7 @@ async function runUpdate(args, exec, config) {
       userName:
         typeof args?.userName === 'string' && args.userName.trim() ? args.userName.trim() : undefined,
       language,
-      outputFolder: config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER,
+      outputFolder,
     })
     const retry = await runInstaller({ ...fallback, cwd: targetDir })
     if (retry.ok) {
@@ -680,7 +688,7 @@ async function runUpdate(args, exec, config) {
   }
   commandLine = [invocation.command, ...invocation.args].join(' ')
   const notes = []
-  notes.push(`语言：${language}（沟通 + 文档输出）；输出目录：${config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER}。`)
+  notes.push(`语言：${language}（沟通 + 文档输出）；输出目录：${outputFolder}。`)
   notes.push(
     typeof args?.userName === 'string' && args.userName.trim()
       ? `用户名按参数写入：${args.userName.trim()}`
