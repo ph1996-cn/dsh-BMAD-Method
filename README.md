@@ -14,11 +14,11 @@ BMAD-Method 7.x 把工作拆成独立 skill（每个 skill 一个目录：`SKILL
 
 - **随包带快照**：`skills/` 有 39 个可调用 skill（来自 `core-tools` / `method` / `toolsmith` / `tea` / `bmad-loop` / `creative` 六个模块）和 5 个 `bmod-*` 记录目录（给安装器读的元数据，不作为 skill 暴露）
 - **原生桥接**：通过 dsh 的 SkillProvider 直接暴露快照，不往 `~/.dsh/skills` 写文件
-- **项目本地运行时**：首次调用 skill 或列模块时，在会话工作区调用官方 `skills/bmad/scripts/setup.py`（优先 uv，没有 uv 时直接用本机 Python 3.11+），生成 `<工作区>/_bmad/` 配置与脚本副本
+- **项目本地运行时**：首次调用 skill 或列模块时，在会话工作区调用官方 `skills/bmad/scripts/setup.py`（有本机 Python 3.11+ 直接用它，没有再用 uv），生成 `<工作区>/_bmad/` 配置与脚本副本
 - **模块可开关**：关掉某个模块，它的 skill 下一轮就不再出现；文件一个都不删
 - **支持更新**：`bmad_update` 调用官方 v7 CLI；但 dsh 里实际用的 skill 始终来自包内快照，更新 skill 靠升级插件
 
-> 7.x 与 6.x 的目录/运行时结构不同。旧版本的 `~/.dsh/bmad-method` 全局运行时、`bmad-home/`、junction 铺装已全部移除；从 0.2.x 升级请先卸载旧包再装新版。
+> 7.x 与 6.x 的目录/运行时结构不同。旧版本的 `~/.dsh/bmad-method` 全局运行时、`bmad-home/`、junction 铺装已全部移除；从 0.2.x–0.3.x 升级请先卸载旧包再装新版。
 
 ---
 
@@ -28,7 +28,7 @@ BMAD-Method 7.x 把工作拆成独立 skill（每个 skill 一个目录：`SKILL
 
 - dsh **0.2.x / 0.3.x**（`>=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`）
 - Node `^22.19.0 || >=24`
-- 本机有 **uv** 或 **Python 3.11+**（二选一，运行时生成 `_bmad/` 用；没有也能看到 skill，只是 `_bmad/` 不会生成，正文会给出提示）
+- 本机有 **uv** 或 **Python 3.11+**（二选一，运行时生成 `_bmad/` 和跑 skill 里的 Python 脚本用；没有也能看到 skill，只是 `_bmad/` 不会生成，正文会给出提示）
 - 首次装完要**重启一次 dsh**
 
 ### 方式一：插件市场（最省事）
@@ -81,7 +81,7 @@ dsh plugin --profile desktop add dsh-bmad-method
 
 7.x 是**项目本地**语义：每个用到 BMAD 的工作区各有一份 `_bmad/`（配置 + 脚本副本），产物默认写到 `_bmad-output/`。插件在你首次调用 bmad skill 或执行 `bmad_modules_list` 时，针对当前会话工作区调用官方 `setup.py` 按默认回答生成，已存在则跳过。
 
-本机没有 `uv` 时，skill 正文开头会追加一条运行环境说明：把上游写的 `uv run …` 改用本机 Python 3.11+ 直接运行同一脚本，参数不变。
+没有 `uv` 时，skill 正文开头会追加一条运行环境说明：上游写的 `uv run …` 改成用插件自带的 Python 启动器 `lib/bmad-python.mjs` 跑同一个脚本。启动器首次真正运行脚本时会在插件缓存目录（Windows `%LOCALAPPDATA%\dsh-bmad-method\python-env`，其他系统 `~/.cache/dsh-bmad-method/python-env`，可用 `DSH_BMAD_PYTHON_ENV` 覆盖）建一个独立 venv，安装上游 PEP 723 声明的全部第三方依赖（`jinja2` / `PyYAML` / `tiktoken`），之后直接复用；需要能访问 PyPI（或已配置的 pip 镜像）。有 `uv` 时上游 `uv run` 自己按 PEP 723 准备环境。
 
 ---
 
@@ -113,7 +113,7 @@ dsh plugin --profile desktop update dsh-bmad-method
 
 在插件页点「卸载」即可。插件不把运行时装进 `~/.dsh`；卸载后各工作区里已生成的 `<工作区>/_bmad/` 与 `_bmad-output/` 是你项目自己的文件，会留在原地（需要的话自行备份/删除）。
 
-> 从 0.2.x 升级到 0.3.x：旧版曾把运行时铺到 `~/.dsh/bmad-method`。确认不再需要后可手动清理：`Remove-Item -Recurse -Force "$env:USERPROFILE\.dsh\bmad-method"`（有 `custom/` 定制请先拷贝出来）。
+> 从 0.2.x–0.3.x 升级：旧版曾把运行时铺到 `~/.dsh/bmad-method`。确认不再需要后可手动清理：`Remove-Item -Recurse -Force "$env:USERPROFILE\.dsh\bmad-method"`（有 `custom/` 定制请先拷贝出来）。
 
 ---
 
@@ -136,11 +136,11 @@ dsh plugin --profile desktop update dsh-bmad-method
 | --- | --- | --- |
 | 插件页看不到 BMAD 卡片 | 插件没加载或被停用 | 确认 **设置 → 插件** 里启用，然后重启 dsh |
 | skill 列不出来 | 包内 `skills/` 缺失或模块全被停用 | 确认补丁里没有对应 `disabled: true`；重装插件 |
-| `_bmad/` 没生成 | 本机没有 Python 3.11+ 或 uv | 装其一；skill 正文开头会写明原因，正文本身仍可用 |
+| `_bmad/` 没生成 | 本机没有 Python 3.11+ 或 uv | 装其一（`setup.py` 本身只用标准库）；skill 正文开头会写明原因，正文本身仍可用 |
 | 模块提示未安装 | `founder` 未随快照携带 | 正常现象，不可开关 |
 | 开关点了没反应 | 找不到 profile 补丁 | 卡片底部会写原因；确认 `patchPath` 或插件挂在某个 profile 上 |
 | 更新完还是旧版本 | `add` 不会更新已装包 | 用 `dsh plugin --profile desktop update dsh-bmad-method` |
-| skill 里 `uv run` 报找不到 uv | 本机无 uv | 按正文开头的提示改用 `python <skill>/scripts/x.py` |
+| skill 里 `uv run` 报找不到 uv | 本机无 uv | 按正文开头的提示改用 `node <插件>/lib/bmad-python.mjs <skill>/scripts/x.py`（启动器会自动装依赖；装不上时看报错，确认能访问包源或改设 `DSH_BMAD_PYTHON_ENV`） |
 
 ---
 
@@ -154,6 +154,7 @@ client.js             浏览器半：模块开关卡片（只 require react）
 cordis.patch.yml      包内补丁，只挂一行控制面
 skills/               v7 快照：39 个可调用 skill + 5 个 bmod-* 记录目录
 lib/bmad.js           注册表、快照归属、Python/uv 探测、setup.py 调用、v7 CLI 命令组装
+lib/bmad-python.mjs    无 uv 时的 Python 启动器：按需准备受管 venv 并执行上游脚本
 lib/patch.js          profile 补丁按行读写（保留注释、失败回滚）
 lib/skills.js         BmadSkillProvider（占位符重写、禁用过滤、懒生成 _bmad）
 lib/registry/         bmad-modules.yaml 内置离线兜底
@@ -180,7 +181,7 @@ node scripts/sync-bmad.mjs --publish  # 重建 + 测试 + bump + commit + lightw
 ### 测试
 
 ```bash
-npm test     # 10 个用例
+npm test     # 11 个用例
 ```
 
 用假 ctx 真跑 `apply()`，覆盖：工具注册与 schema、模块清单、bmod.toml 解析、开关读写与别名、核心模块不可停用、未携带模块、写盘失败回滚、旧 code 兼容、真实 `setup.py` 在临时工作区生成 `_bmad/`、provider 列 39 个 skill 且停用模块后消失、占位符重写、卡片接口跨站 403、`dryRun` 不执行命令等。

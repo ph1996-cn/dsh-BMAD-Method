@@ -5,9 +5,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import http from 'node:http'
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 
 import { apply } from '../index.js'
 import {
@@ -18,6 +18,8 @@ import {
   readBundledModules,
   resolveModuleCode,
   buildCliInvocation,
+  ensurePythonScriptRunner,
+  venvPython,
 } from '../lib/bmad.js'
 import { isModuleEnabled } from '../lib/patch.js'
 import { bundledSkillsDir, rewriteBody } from '../lib/skills.js'
@@ -353,6 +355,13 @@ test('纯函数：rewriteBody 占位符与无 uv 提示、buildAnswersToml、LO 
   assert.ok(noUv.includes('没有检测到 uv'))
   assert.ok(noUv.includes('/pkg/skills/tea/scripts/y.py'))
   assert.ok(!noUv.includes('{skill-root}'))
+  const managed = rewriteBody('跑脚本', '/pkg/skills/tea', '/ws', {
+    uvAvailable: false,
+    nodeCommand: 'C:\\Program Files\\nodejs\\node.exe',
+    pythonLauncher: 'C:\\pkg\\lib\\bmad-python.mjs',
+  })
+  assert.ok(managed.includes('"C:/Program Files/nodejs/node.exe" "C:/pkg/lib/bmad-python.mjs" "/pkg/skills/tea/scripts/x.py"'))
+  assert.ok(managed.includes('jinja2 / PyYAML / tiktoken'))
 
   const toml = buildAnswersToml([
     { module: 'method', key: 'user_name', default: '张三 "x"' },
@@ -372,4 +381,41 @@ test('纯函数：rewriteBody 占位符与无 uv 提示、buildAnswersToml、LO 
   const patch = readFileSync(new URL('../cordis.patch.yml', import.meta.url), 'utf8')
   assert.equal(patch.match(/^\s*- id:/gm)?.length, 1)
   assert.ok(patch.includes('bmad-method'))
+})
+
+test('无 uv 启动器：缺依赖时建受管 venv 并装齐 jinja2 / PyYAML / tiktoken，已有环境直接复用', async (t) => {
+  const root = tempDir(t, 'bmad7-venv-test-')
+  const envDir = join(root, 'python-env')
+  const py = venvPython(envDir)
+  let ready = false
+  const calls = []
+  const fakeRun = async (command, args) => {
+    calls.push({ command, args })
+    if (args[1] === 'pip') {
+      mkdirSync(dirname(py), { recursive: true })
+      writeFileSync(py, '')
+      for (const dep of ['jinja2>=3.1', 'pyyaml>=6.0.2,<7', 'tiktoken']) assert.ok(args.includes(dep), `应安装 ${dep}`)
+      ready = true
+    }
+    return { ok: true, timedOut: false, exitCode: 0, stdout: '', stderr: '' }
+  }
+  const result = await ensurePythonScriptRunner({ base: { command: 'python', prefix: [], via: 'python' }, envDir, probe: () => ready, run: fakeRun })
+  assert.equal(result.ok, true)
+  assert.equal(result.runner.via, 'managed-python')
+  assert.equal(result.runner.command, py)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0].args, ['-m', 'venv', envDir])
+  assert.equal(calls[1].command, py)
+
+  calls.length = 0
+  const again = await ensurePythonScriptRunner({ base: { command: 'python', prefix: [], via: 'python' }, envDir, probe: () => ready, run: fakeRun })
+  assert.equal(again.ok, true)
+  assert.equal(calls.length, 0, '已有可用环境不应重复创建或安装')
+
+  const uv = await ensurePythonScriptRunner({ base: { command: 'uv', prefix: ['run', '--no-cache', 'python'], via: 'uv' } })
+  assert.equal(uv.ok, true)
+  assert.equal(uv.runner.via, 'uv')
+  const none = await ensurePythonScriptRunner({ base: null })
+  assert.equal(none.ok, false)
+  assert.equal(none.runner, null)
 })
