@@ -257,7 +257,7 @@ window.__ModuleLoader__.load({
           React.createElement(
             'div',
             { style: S.sub },
-            `${writable ? '保存后立即生效' : '当前只读'} · 模块开关在下方「包含的组件」里逐个开关 · 留空 = 用内置默认值`,
+            `${writable ? '保存后立即生效' : '当前只读'} · 模块开关在下方逐个开关 · 留空 = 用内置默认值`,
           ),
         ),
       ]
@@ -354,6 +354,27 @@ window.__ModuleLoader__.load({
             ),
           ),
         'dsh-BMAD-Method: config card',
+      )
+      // DSH 设置侧栏里的独立设置页（官方 settings.section 扩展点，见 ui-settings-general 的
+      // SettingsSectionView）。组件由外壳把 close 和 inject 的返回一起传给 Card，Card 只取 mirror/getScope。
+      ctx.effect(
+        () =>
+          ctx.slots.inject('settings.section', () =>
+            ctx.slots.register(
+              {
+                name: 'settings.section',
+                id: 'bmad',
+                order: 80,
+                label: 'BMAD 设置',
+                inject: () => ({
+                  mirror: ctx.configForms.describe(),
+                  getScope: (ns) => ctx.configForms.get(ns),
+                }),
+              },
+              Card,
+            ),
+          ),
+        'dsh-BMAD-Method: settings section',
       )
     }
 

@@ -43,7 +43,7 @@ Typing `/bmad-` lists all 90.
 
 ### Requirements
 
-- dsh **0.2.x** (`>=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0`, prereleases like `0.2.1-rc.x` and `0.2.2-rc.x` included)
+- dsh **0.2.x / 0.3.x** (`>=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`, prereleases like `0.2.1-rc.x`, `0.2.2-rc.x` and `0.3.0-rc.x` included)
 - **Restart dsh once** afterwards, or the plugin will not load
 
 ### Option 1: plugin marketplace (easiest)
@@ -209,17 +209,17 @@ Copy-Item -Recurse "$env:USERPROFILE\.dsh\bmad-method\_bmad\custom" "$env:USERPR
 
 | Item | Value |
 | --- | --- |
-| **dsh** | `>=0.2.0-rc.1 <0.2.1 \|\| >=0.2.1-rc.1 <0.2.2 \|\| >=0.2.2-rc.1 <0.3.0-0` (all of 0.2.x, prereleases included) |
+| **dsh** | `>=0.2.0-rc.1 <0.2.1 \|\| >=0.2.1-rc.1 <0.2.2 \|\| >=0.2.2-rc.1 <0.3.0-0 \|\| >=0.3.0-rc.2 <0.4.0-0` (all of 0.2.x and 0.3.x, prereleases included) |
 | **Tested on** | `0.2.1-rc.3`, `0.2.1-rc.5`, `0.2.2-rc.1` |
 | **Node** | `^22.19.0 \|\| >=24` |
 
 Declared in `package.json`:
 
 ```json
-"engines": { "node": "^22.19.0 || >=24", "dsh": ">=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0" }
+"engines": { "node": "^22.19.0 || >=24", "dsh": ">=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0" }
 ```
 
-> **Why such a convoluted range**: node-semver only admits a prerelease version (`0.2.1-rc.5`, `0.2.2-rc.1`) when the range contains a comparator with the *same tuple* carrying its own prerelease tag. The prettier `>=0.2.0-rc.1 <0.3.0` only mentions the tuples `0.2.0` and `0.3.0`, so it **does not match `0.2.1-rc.5`**. Every `0.2.x` segment has to be spelled out.
+> **Why such a convoluted range**: node-semver only admits a prerelease version (`0.2.1-rc.5`, `0.2.2-rc.1`, `0.3.0-rc.2`) when the range contains a comparator with the *same tuple* carrying its own prerelease tag. The prettier `>=0.2.0-rc.1 <0.3.0` only mentions the tuples `0.2.0` and `0.3.0`, so it **does not match `0.2.1-rc.5`**. Every `0.2.x` and `0.3.x` segment has to be spelled out.
 
 The plugin relies only on dsh's **public contracts**, touches no private internals, and pins no `@deepseek-ai/dsh-*` dependency:
 
@@ -231,7 +231,7 @@ The plugin relies only on dsh's **public contracts**, touches no private interna
 | Browser half | `dsh.client` + `ctx.slots.inject()` |
 | Card API | `ctx.webServer.register({ kind: 'prefix' })` |
 
-All five were checked line by line against both the `0.2.1-rc.5` and `0.2.2-rc.1` publishes; none of the signatures moved. Patch releases inside 0.2.x therefore need no version bump here.
+All five were checked line by line against the `0.2.1-rc.5`, `0.2.2-rc.1` and `0.3.0-rc.2` publishes; none of the signatures moved (0.3.0 added a default `auth: 'required'` to `webServer` routes — same-origin browser requests carry the auth cookie, so the plugin is unaffected). Minor releases inside a declared range therefore need no version bump here.
 
 ---
 

@@ -638,7 +638,7 @@ test('打开卡片就自举：GET /modules 自己把 BMAD 装好，用户不用�
   }
 })
 
-test('engines.dsh 每个 0.2.x 段都要有预发布分支，否则 semver 不认 0.2.x-rc.y', () => {
+test('engines.dsh 每个 0.2.x / 0.3.x 段都要有预发布分支，否则 semver 不认 0.2.x-rc.y / 0.3.0-rc.y', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
   const range = pkg.engines?.dsh
   assert.ok(range, 'package.json 必须声明 engines.dsh')
@@ -646,7 +646,7 @@ test('engines.dsh 每个 0.2.x 段都要有预发布分支，否则 semver 不�
   // node-semver 的坑：预发布版本只有「范围里存在元组相同、且自身带预发布标签的比较符」才被放行。
   // 所以 >=0.2.0-rc.1 <0.3.0 这种写法匹配不到 0.2.1-rc.5 / 0.2.2-rc.1 —— 用户实际在跑的版本反而不在范围内。
   // 这里不做完整 semver 求值（不为一条断言引依赖），只守住「每段都得有预发布分支」这个不变量。
-  for (const minor of ['0.2.1', '0.2.2']) {
+  for (const minor of ['0.2.1', '0.2.2', '0.3.0']) {
     assert.ok(
       new RegExp(`>=?\\s*${minor.replace(/\./g, '\\.')}-rc\\.\\d+`).test(range),
       `engines.dsh 必须显式列出 ${minor} 的预发布分支（当前：${range}）`,
@@ -655,6 +655,10 @@ test('engines.dsh 每个 0.2.x 段都要有预发布分支，否则 semver 不�
   assert.ok(
     /<\s*0\.2\.2\s/.test(range),
     `engines.dsh 需要把 0.2.1 段收在 <0.2.2 之前，再和 0.2.2 分支用 || 拼（当前：${range}）`,
+  )
+  assert.ok(
+    /<\s*0\.4\.0-0/.test(range),
+    `engines.dsh 需要把 0.3 段收在 <0.4.0-0 之前（当前：${range}）`,
   )
 
   // 插件市场读 dsh.engines.dsh，dsh 本体读顶层 engines.dsh；两处必须同值，
