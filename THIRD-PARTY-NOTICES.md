@@ -1,6 +1,6 @@
 # 第三方声明
 
-本仓库（`dsh-bmad-method`）随包分发 BMAD-Method 的运行时与 skill 内容。这些内容不属于本仓库的著作权，版权归原作者所有，按 MIT 许可证分发。
+本仓库（`dsh-bmad-method`）随包分发 BMAD-Method 7.x 的 skill 快照与模块注册表副本。这些内容不属于本仓库的著作权，版权归原作者所有，按 MIT 许可证分发。运行时 `_bmad/` 不在包内，由各用户工作区调用官方 `setup.py` 自行生成。
 
 ## 版权归属
 
@@ -8,18 +8,17 @@
 
 | 内容 | 上游仓库 |
 | --- | --- |
-| BMAD-Method 本体（`bmad-home/_bmad/`，以及 `skills/` 里 `bmm` 与 `core` 的 skill） | https://github.com/bmad-code-org/BMAD-METHOD |
-| BMad Builder（`bmb`） | https://github.com/bmad-code-org/bmad-builder |
-| Creative Intelligence Suite（`cis`） | https://github.com/bmad-code-org/bmad-module-creative-intelligence-suite |
+| BMAD-Method 本体：`core-tools`、`method`、`toolsmith`、`creative` 模块的 skill（`skills/bmad-*` 中的大部分） | https://github.com/bmad-code-org/BMAD-METHOD |
 | Test Architect（`tea`） | https://github.com/bmad-code-org/bmad-method-test-architecture-enterprise |
-| Game Dev Studio（`gds`） | https://github.com/bmad-code-org/bmad-module-game-dev-studio |
 | BMAD Loop（`bmad-loop`） | https://github.com/bmad-code-org/bmad-loop |
+
+模块注册表 `lib/registry/bmad-modules.yaml` 是 npm 包 `bmad-method@7.x` 内 `modules.yaml` 的副本。`skills/` 下的内容由官方 `skills` CLI 从上述仓库拉取，未做改写。
 
 ## 我们对上游内容做的修改
 
-1. **skill 正文的路径重写（运行时）**：`skills/` 下的 `SKILL.md` 在磁盘上保持上游原样，读取时才重写——`{project-root}/_bmad/` 换成安装目录的绝对路径，`{skill-root}` 换成该 skill 的包内绝对路径，其余 `{project-root}` 换成用户工作区。这样 skill 正文里的脚本调用才能在 dsh 里正确解析。
-2. **运行时快照**：`bmad-home/_bmad/` 是从上游安装产物复制来的快照，把 `user_name` 脱敏成 `BMad`。
-3. **跨模块同名键**：`config.toml` 里 `[modules.gds]` 与 `[modules.bmm]` 定义了同名的三个键，上游渲染器遇到会报 ambiguous，铺装时把 gds 那三条注释掉（只改本机副本，不动上游代码）。
+1. **skill 正文的路径重写（读取时）**：`skills/` 下的 `SKILL.md` 在磁盘上保持上游原样，读取时才展开占位符——`{skill-root}` 换成该 skill 的包内绝对路径，`{project-root}` 换成用户工作区。这样 skill 正文里的脚本调用才能在 dsh 里正确解析。
+2. **无 uv 时的调用提示**：本机没有 `uv` 时，在正文开头追加一条说明，提示把 `uv run` 换成直接用 Python 3.11+ 调同一个脚本（不改正文里的命令本身）。
+3. **运行时由官方脚本生成**：用户工作区的 `_bmad/` 由 `skills/bmad/scripts/setup.py` 按默认配置生成，不在包内快照里。
 
 以上修改均在 MIT 允许范围内，不改变上游内容的许可证。
 

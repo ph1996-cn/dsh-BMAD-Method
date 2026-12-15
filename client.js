@@ -14,11 +14,9 @@ window.__ModuleLoader__.load({
     // Host 侧的 settings 命名空间就是 Loader 行 id；两种拼法都试，取真正 serve 的那个。
     const CANDIDATES = ['bmad-method', 'include:bmad-method']
 
-    const FIELDS = [
-      { key: 'userName', label: '用户名', placeholder: '留空 = 安装器默认（系统用户名）', hint: '写进 BMAD 核心配置的 user_name' },
-      { key: 'language', label: '语言', placeholder: '简体中文', hint: '沟通 + 文档输出语言' },
-      { key: 'outputFolder', label: '工作区输出目录', placeholder: '_bmad-output', hint: '相对工作区根目录' },
-    ]
+    // BMAD 7.x 的用户名 / 语言 / 输出目录由各模块 setup.py 的问题写进项目 `_bmad/config.toml`，
+    // 插件设置里不再有可填项；卡片只保留模块开关（Config 里那三项是 v6 遗留，只为兼容旧设置）。
+    const FIELDS = []
 
     const S = {
       wrap: { display: 'flex', flexDirection: 'column', gap: 14, padding: '4px 0 18px' },
@@ -144,8 +142,8 @@ window.__ModuleLoader__.load({
       if (mods === null && !error) {
         children.push(React.createElement('div', { style: S.note, key: 'loading' }, '正在读取模块…'))
       }
-      // core 是地基、关不掉，列出来只会让人想点 —— 直接不显示
-      for (const m of (mods ?? []).filter((item) => item.code !== 'core')) {
+      // core-tools 是地基（always）、关不掉，列出来只会让人想点 —— 直接不显示
+      for (const m of (mods ?? []).filter((item) => !item.always && item.code !== 'core' && item.code !== 'core-tools')) {
         const usable = m.installed && m.toggleable
         children.push(
           React.createElement(
@@ -257,7 +255,7 @@ window.__ModuleLoader__.load({
           React.createElement(
             'div',
             { style: S.sub },
-            `${writable ? '保存后立即生效' : '当前只读'} · 模块开关在下方逐个开关 · 留空 = 用内置默认值`,
+            '模块开关在下方逐个开关（下一轮对话生效，模块文件一个都不删）',
           ),
         ),
       ]
@@ -309,22 +307,24 @@ window.__ModuleLoader__.load({
         }
       }
 
-      children.push(
-        React.createElement(
-          'div',
-          { style: S.actions, key: 'actions' },
+      if (FIELDS.length) {
+        children.push(
           React.createElement(
-            'button',
-            { style: S.btn, disabled: !dirty || busy || !writable, onClick: save },
-            busy ? '保存中…' : '保存',
+            'div',
+            { style: S.actions, key: 'actions' },
+            React.createElement(
+              'button',
+              { style: S.btn, disabled: !dirty || busy || !writable, onClick: save },
+              busy ? '保存中…' : '保存',
+            ),
+            React.createElement(
+              'button',
+              { style: S.btn, disabled: !dirty || busy, onClick: () => setDraft({}) },
+              '放弃修改',
+            ),
           ),
-          React.createElement(
-            'button',
-            { style: S.btn, disabled: !dirty || busy, onClick: () => setDraft({}) },
-            '放弃修改',
-          ),
-        ),
-      )
+        )
+      }
 
       children.push(React.createElement(ModuleSwitches, { key: 'modules' }))
 

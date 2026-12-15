@@ -1,34 +1,32 @@
 /**
- * dsh-BMAD-Method —— BMAD-Method 在 dsh 里的受控桥接层。
+ * dsh-BMAD-Method —— BMAD-Method 7.x 在 dsh 里的受控桥接层。
  *
  * 包内补丁只挂一个控制面行（id: bmad-method）：注册三个工具 + 注册 skill provider。
  * 模块开关写在 profile 的 cordis.patch.yml（disabled: true），skill provider 每次列清单
  * 都现读它 —— 所以停用一个模块，下一轮对话它的 skill 就不在清单里了，不用重启 dsh。
  *
- * 不重写 BMAD 的任何 agent / 工作流逻辑：模块解析靠 _bmad/ 里的 manifest 与 config，
- * 更新靠 BMAD 官方安装器的非交互接口。
+ * 不重写 BMAD 的任何 agent / 工作流逻辑：
+ * - skill 正文 = 插件包内 `skills/` 快照（v7 的独立 skill 目录），归属来自各 bmod.toml；
+ * - `_bmad/` 运行时 = bmad skill 自带的官方 scripts/setup.py 按项目生成（首次调用时）；
+ * - 更新 = 直接调 BMAD 7.x 官方 CLI（install / update / status）。
  */
 
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import z from '@deepseek-ai/schemastery'
 
 import {
-  DEFAULT_LANGUAGE,
+  ALWAYS_MODULES,
   DEFAULT_OUTPUT_FOLDER,
-  DEFAULT_TOOLS,
-  allRegistryModules,
-  buildInstallCommand,
+  buildCliInvocation,
   enabledModuleCodes,
-  ensureInstalled,
-  ensureOutputDir,
+  ensureRuntime,
   listModules,
   loadRegistry,
   locateBmad,
-  readInstalledModules,
-  resolveBmadHome,
-  resolveTools,
+  readBundledModules,
+  resolveModuleCode,
   runInstaller,
 } from './lib/bmad.js'
 import {
@@ -45,21 +43,18 @@ export const name = 'dsh-bmad-method'
 export const inject = ['tools', 'skills', 'webServer']
 
 /**
- * 设置页表单：dsh 读这份 schema 渲染「设置 → 插件配置」里的卡片。
- * 键名与 apply(ctx, config) / 各工具里读的 config.* 一一对应。
+ * 设置页表单。v7 起用户名/语言/输出目录由各模块的 setup.py 问题在项目 `_bmad/config.toml`
+ * 里管理，这三项是 v6 遗留，保留只为兼容旧设置文件与设置命名空间。
  *
  * 每个字段都必须 `.volatile()`：Host 侧 settings.describe() 用 volatileForm()
  * 过滤条目（dsh-settings/lib/index.js:123 —— 没有 volatile 字段的 Config 直接
  * 返回 undefined，条目整个不进 settings 文档），而浏览器端的 configForms
- * 只认 settings 文档里存在的命名空间。不加 volatile 的表现就是插件页那张卡片
- * 永远显示「没有拿到本插件的配置命名空间」。
+ * 只认 settings 文档里存在的命名空间。
  */
 export const Config = z.object({
-  // 只暴露用户真正要填的三项。BMAD 装在 $DSH_HOME/bmad-method 由插件自己管，
-  // BMAD 本体由插件的依赖携带，用户不需要知道路径、也不需要下载。
-  userName: z.string().default('').description('写进 BMAD 核心配置的用户名（留空用系统用户名）').volatile(),
-  language: z.string().default(DEFAULT_LANGUAGE).description('沟通 + 文档输出语言').volatile(),
-  outputFolder: z.string().default(DEFAULT_OUTPUT_FOLDER).description('工作区输出目录名').volatile(),
+  userName: z.string().default('').description('v6 遗留设置；BMAD 7.x 不再使用').volatile(),
+  language: z.string().default('简体中文').description('v6 遗留设置；BMAD 7.x 不再使用').volatile(),
+  outputFolder: z.string().default(DEFAULT_OUTPUT_FOLDER).description('v6 遗留设置；BMAD 7.x 固定使用 _bmad-output').volatile(),
 })
 
 const text = (value) => [{ type: 'text', text: value }]
@@ -71,11 +66,8 @@ function sessionCwd(exec) {
 /* ------------------------------------------------ 插件页设置卡片的模块开关 API */
 
 /**
- * 插件页那 7 行同名插件行（dsh 只按「包名」取行标题，同一包的多行标题必然相同），
- * 用户没法从列表里分出哪一行是哪个模块。所以模块开关放在本插件自己的设置卡片里：
- * 卡片是浏览器半端，调不了工具，只能走一条同源 HTTP 通道。
- *
- * 通道只做两件事：读模块列表、写某个模块的 disabled —— 写仍然是同一份 profile 补丁，
+ * 模块开关放在本插件自己的设置卡片里（卡片是浏览器半端，调不了工具），走一条同源 HTTP 通道：
+ * 只读模块列表、写某个模块的 disabled —— 写仍然是同一份 profile 补丁，
  * 与 bmad_module_toggle 工具、与 dsh 自己的插件开关共用唯一状态源。
  */
 const API_PREFIX = '/api/bmad-method'
@@ -118,25 +110,23 @@ function readRequestBody(req) {
   })
 }
 
-/** 卡片要的数据：能开关的模块 + 当前状态。 */
+/** 卡片要的数据：能开关的模块 + 当前状态。只读，不触发任何运行时生成。 */
 function apiModules(config) {
   const patchPath = resolvePatchPath(config)
   if (!patchPath) {
     return { ok: false, error: '找不到 profile 的 cordis.patch.yml（本插件没挂在任何 profile 上？）', modules: [] }
   }
   const patchText = readPatchText(patchPath)
-  const located = locateBmad({ cwd: process.cwd(), config })
+  const located = locateBmad({ cwd: process.cwd() })
   const data = listModules({
-    projectRoot: located?.projectRoot,
-    cwd: process.cwd(),
+    skillsRoot: bundledSkillsDir(),
     enabledOf: (code) => isModuleEnabled(patchText, code),
   })
   return {
     ok: true,
     patchPath,
-    bmadHome: located?.bmadHome ?? resolveBmadHome(config),
-    global: located?.global ?? false,
-    // 已废弃模块（automator / wds）在卡片里没有意义：装不上，也没有开关
+    bmadHome: located?.projectRoot ?? process.cwd(),
+    global: false,
     modules: (data.modules ?? [])
       .filter((m) => !m.deprecated)
       .map((m) => ({
@@ -145,9 +135,10 @@ function apiModules(config) {
         description: m.description ?? '',
         version: m.version ?? '',
         installed: Boolean(m.installed),
-        enabled: m.enabled !== false,
-        // core 是地基，不参与开关；没装的没东西可停用
-        toggleable: m.code !== 'core' && Boolean(m.installed),
+        always: Boolean(m.always),
+        enabled: m.always ? true : m.enabled !== false,
+        // core-tools 是地基（always），不参与开关；没随包携带的模块没东西可停用
+        toggleable: Boolean(m.toggleable) && Boolean(m.installed),
       })),
   }
 }
@@ -162,10 +153,7 @@ async function handleApi(req, res, config) {
     const action = url.replace(API_PREFIX, '').split('?')[0].replace(/^\//, '')
 
     if (req.method === 'GET' && (action === 'modules' || action === '')) {
-      // 打开卡片就自举：装完插件不该再让用户点任何东西。模板几毫秒就铺完了，
-      // 已经装好时这一步是纯 stat 检查。
-      await bootstrapBmad(config)
-      sendJson(res, 200, await apiModules(config))
+      sendJson(res, 200, apiModules(config))
       return
     }
     if (req.method === 'POST' && action === 'toggle') {
@@ -183,7 +171,7 @@ async function handleApi(req, res, config) {
         config,
       )
       const ok = result.status === 'ok'
-      sendJson(res, ok ? 200 : 409, { ...result, ...(await apiModules(config)), ok, toggleStatus: result.status })
+      sendJson(res, ok ? 200 : 409, { ...result, ...apiModules(config), ok, toggleStatus: result.status })
       return
     }
     sendJson(res, 404, { ok: false, error: `未知接口：${req.method} ${url}` })
@@ -196,27 +184,12 @@ async function handleApi(req, res, config) {
   }
 }
 
-/** 用户名：工具参数优先，其次设置页配置；都没有就交给安装器用系统用户名。 */
-function resolvedUserName(args, config) {
-  const fromArgs = typeof args?.userName === 'string' ? args.userName.trim() : ''
-  if (fromArgs) return fromArgs
-  const fromConfig = typeof config?.userName === 'string' ? config.userName.trim() : ''
-  return fromConfig || undefined
-}
-
-/** 全局主目录还没有 BMAD，就用插件自带的安装器装一份（幂等；装过直接返回）。 */
-async function bootstrapBmad(config) {
+/** 在 workspace 保证 BMAD 7.x 运行时 `_bmad/` 已在（官方 setup.py 生成，已存在则纯 stat）。 */
+async function bootstrapBmad(workspace) {
   try {
-    const home = resolveBmadHome(config)
-    const result = await ensureInstalled({
-      bmadHome: home,
-      userName: resolvedUserName({}, config),
-      language: config?.language ?? DEFAULT_LANGUAGE,
-      outputFolder: config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER,
-    })
-    return { ...result, home }
+    return await ensureRuntime({ workspace, skillsRoot: bundledSkillsDir() })
   } catch (error) {
-    return { installed: false, fresh: false, error: String(error?.message ?? error) }
+    return { installed: false, fresh: false, workspace, error: String(error?.message ?? error) }
   }
 }
 
@@ -246,8 +219,8 @@ function refreshSkills() {
 }
 
 function applyController(ctx, config = {}) {
-  // BMAD 的 90 个 skill 随插件包走，以原生 SkillProvider 的形式交给 dsh，
-  // 不往用户机器的 skills 目录写任何文件。目标路径在 get 时按本机主目录现算。
+  // v7 的全部 skill 随插件包走，以原生 SkillProvider 的形式交给 dsh，
+  // 不往用户机器的 skills 目录写任何文件。正文在 get 时按会话工作区现算。
   ctx.effect(() => {
     const skills = ctx.skills
     if (typeof skills?.registerProvider !== 'function') return
@@ -255,13 +228,7 @@ function applyController(ctx, config = {}) {
       skillProviderControl = control
       return new BmadSkillProvider(ctx, control, {
         skillDir: bundledSkillsDir(),
-        getBmadHome: () => {
-          try {
-            return resolveBmadHome(config)
-          } catch {
-            return ''
-          }
-        },
+        ensureRuntime: (workspace) => bootstrapBmad(workspace),
         // 模块开关 = 它的 skill 还列不列。只读补丁里被标 disabled 的模块；
         // 读不到补丁就返回 null（不做过滤，宁可多给不误杀）
         getDisabledModules: () => {
@@ -288,13 +255,13 @@ function applyController(ctx, config = {}) {
     ctx.tools.register({
       name: 'bmad_modules_list',
       description:
-        '列出 BMAD 模块：已安装模块来自项目 _bmad/（manifest.yaml + 各模块 config.yaml），可安装模块来自官方 bmad-modules.yaml 注册表。每个模块的开关状态来自 profile 的 cordis.patch.yml（没有覆盖条目 = 启用）。',
+        '列出 BMAD 7.x 模块：模块 code / 名称 / 描述 / 别名来自 bmad-method 官方 modules.yaml，已安装状态与版本来自插件包内 skills/ 快照（每个模块带 bmod.toml 记录）。每个模块的开关状态来自 profile 的 cordis.patch.yml（没有覆盖条目 = 启用）。首次对某个工作区调用时，会用官方 setup.py 在该工作区生成 _bmad/ 运行时（需要本机 Python 3.11+ 或 uv）。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          projectRoot: { type: 'string', description: '项目根或 _bmad/ 路径；缺省从会话工作目录向上查找 _bmad/' },
-          registryPath: { type: 'string', description: '覆盖 bmad-modules.yaml 路径，一般不需要' },
+          projectRoot: { type: 'string', description: '项目根或 _bmad/ 路径；缺省 = 会话工作目录往上找 _bmad/，找不到就用会话工作目录本身' },
+          registryPath: { type: 'string', description: '覆盖 modules.yaml 路径，一般不需要' },
         },
       },
       output: {
@@ -322,15 +289,15 @@ function applyController(ctx, config = {}) {
     ctx.tools.register({
       name: 'bmad_module_toggle',
       description:
-        '启用或停用一个 BMAD 模块：在 profile 的 cordis.patch.yml 里写/去 disabled: true。模块文件一个都不动（全部已装好），停用后该模块的 skill 下一轮对话就不在 dsh 的 skill 清单里，不用重启 dsh。',
+        '启用或停用一个 BMAD 7.x 模块：在 profile 的 cordis.patch.yml 里写/去 disabled: true。模块文件一个都不动（全部随插件快照提供），停用后该模块的 skill 下一轮对话就不在 dsh 的 skill 清单里，不用重启 dsh。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         required: ['module', 'enabled'],
         properties: {
-          module: { type: 'string', description: 'BMAD 模块 code，如 bmm / bmb / cis / tea / gds' },
+          module: { type: 'string', description: 'BMAD 模块 code：method / toolsmith / tea / bmad-loop / creative 等（别名 bmm / loop / cis 也认；core-tools 不可停用）' },
           enabled: { type: 'boolean', description: 'true 启用（重新参与 dsh），false 停用（只跳过加载，不删文件）' },
-          projectRoot: { type: 'string', description: '安装目标目录；缺省用全局主目录' },
+          projectRoot: { type: 'string', description: '兼容参数；v7 的开关只改 profile 补丁，不依赖项目目录' },
         },
       },
       output: {
@@ -357,29 +324,20 @@ function applyController(ctx, config = {}) {
     ctx.tools.register({
       name: 'bmad_update',
       description:
-        '调用 BMAD 官方安装器更新框架与模块（npx bmad-method install --action update），默认按官方注册表把全部未废弃模块装齐（--modules 全量、--no-shims 不铺 IDE 文件），完成后重新读取模块列表。安装器自己的文件操作不在这里重写。',
+        '调用 BMAD 7.x 官方 CLI（bmad-method install / update / status，优先用插件依赖里的版本）。默认 update：更新目标项目里已安装的 BMAD skill —— v7 CLI 内部通过 npx skills 从 GitHub 拉取模块，需要网络。install 才会重装模块（--modules 逗号串，缺省 = 注册表全部模块）。注意：dsh 里实际使用的 skill 永远来自插件包内快照，升级 dsh-bmad-method 插件才会更新它们；_bmad/ 运行时由官方 setup.py 按项目生成，不归这里管。',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
-          projectRoot: { type: 'string', description: '安装目标目录；缺省用全局主目录' },
+          projectRoot: { type: 'string', description: '目标项目根（v7 安装器把 skill 装进该项目的 IDE skills 目录）；缺省 = 从会话工作目录找到的项目，找不到就用会话工作目录' },
           action: {
             type: 'string',
-            enum: ['update', 'quick-update'],
-            description: '交给安装器的 --action，默认 update（quick-update 只刷核心文件、保留模块设置）',
-          },
-          channel: { type: 'string', enum: ['stable', 'next'], description: '安装渠道，默认沿用安装器默认值' },
-          userName: {
-            type: 'string',
-            description: '写进 BMAD 核心配置的用户名（安装器 --user-name）；不传就沿用已存的',
-          },
-          language: {
-            type: 'string',
-            description: `沟通 + 文档输出语言（--communication-language / --document-output-language），默认 ${DEFAULT_LANGUAGE}`,
+            enum: ['update', 'install', 'status'],
+            description: '交给官方 CLI 的动作，默认 update（只更新已有安装）；install 按 modules 装/重装；status 查看安装状态',
           },
           modules: {
             type: 'string',
-            description: '只装这几个模块（逗号分隔）；不传 = 注册表里全部未废弃模块一次装齐',
+            description: '仅 install 使用：要装的模块 code（逗号分隔）；缺省 = 注册表里全部模块',
           },
           dryRun: { type: 'boolean', description: '只返回将要执行的命令，不真正运行' },
         },
@@ -410,10 +368,6 @@ function applyController(ctx, config = {}) {
 
 /* ------------------------------------------------------------------ 工具实现 */
 
-function locate(args, exec, config) {
-  return locateBmad({ projectRoot: args?.projectRoot, cwd: sessionCwd(exec), config })
-}
-
 function readPatchText(patchPath) {
   if (!patchPath || !existsSync(patchPath)) return ''
   return readFileSync(patchPath, 'utf8')
@@ -421,64 +375,57 @@ function readPatchText(patchPath) {
 
 async function runList(args, exec, config) {
   const patchPath = resolvePatchPath(config)
-  // 装完插件第一次调用就把 BMAD 装好：用插件自带的安装器，不联网下载。
-  const boot = await bootstrapBmad(config)
-  const located = locate(args, exec, config)
   const workspace = sessionCwd(exec)
+  const explicit = typeof args?.projectRoot === 'string' ? args.projectRoot.trim() : ''
+  let located = locateBmad({ projectRoot: args?.projectRoot, cwd: workspace })
+  const runtimeRoot = located?.projectRoot ?? (explicit || workspace)
+  // 装完插件第一次碰这个工作区就把本项目 `_bmad/` 运行时就地生成好（已存在是纯 stat）
+  const boot = await bootstrapBmad(runtimeRoot)
+  located = locateBmad({ projectRoot: args?.projectRoot, cwd: workspace })
 
-  // 工作区输出目录（_bmad-output）：列一次模块就保证它存在
-  let outputDir = null
-  try {
-    outputDir = ensureOutputDir(workspace, config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER)
-  } catch {
-    outputDir = null
-  }
+  const projectRoot = located?.projectRoot ?? (boot.installed ? boot.projectRoot : undefined)
+  const bmadDir = located?.bmadDir ?? (boot.installed ? boot.bmadDir : undefined)
+  // v7 的 setup.py 固定建 <工作区>/_bmad-output
+  const outputDir = existsSync(join(workspace, DEFAULT_OUTPUT_FOLDER)) ? join(workspace, DEFAULT_OUTPUT_FOLDER) : null
 
   const patchText = readPatchText(patchPath)
   const data = listModules({
-    projectRoot: located?.projectRoot ?? args?.projectRoot,
-    cwd: sessionCwd(exec),
+    skillsRoot: bundledSkillsDir(),
     registryPath: args?.registryPath,
     enabledOf: (code) => isModuleEnabled(patchText, code),
   })
 
   const notes = [...data.notes]
   if (boot.fresh && boot.installed) {
-    notes.push(
-      boot.viaTemplate
-        ? `首次使用：已把插件包自带的 BMAD 运行时铺到 ${boot.home}（七个模块一次到位，不跑安装器、不联网）。`
-        : `首次使用：已用插件自带的安装器把 BMAD 装到 ${boot.home}（不联网下载 bmad-method）。`,
-    )
+    notes.push(`首次使用：已用官方 setup.py 在 ${boot.projectRoot} 生成 _bmad/（各模块配置按默认值写入 config.toml，之后可让 bmad 助手修改）。`)
   }
-  if (boot.skills?.removed > 0) {
-    notes.push(`已清掉安装器铺的 ${boot.skills.removed} 个 .claude/skills（BMAD skill 由插件包自带，不落用户目录）。`)
-  }
-  if (boot.error) notes.push(`BMAD 自举失败：${boot.error}`)
+  if (boot.error) notes.push(`BMAD 运行时初始化失败：${boot.error}`)
   if (!patchPath) notes.push('没有解析到 profile 的 cordis.patch.yml（DSH_PROFILE_DIR 未设置），开关会写不进去。')
 
   const result = {
     ...data,
-    bmadHome: located?.bmadHome ?? resolveBmadHome(config),
-    global: located?.global ?? false,
+    installed: Boolean(boot.installed),
+    bmadHome: boot.projectRoot ?? runtimeRoot,
+    global: false,
     workspace,
     outputDir,
     notes,
   }
   // dsh 0.2.2-rc.x 对工具输出做严格 schema 校验：声明成 string 的字段塞 null 会直接
-  // 报 "value.xxx must be a string"，整次调用失败。解析不到补丁、没装 BMAD 时宁可不带字段。
+  // 报 "value.xxx must be a string"，整次调用失败。没有的字段宁可不带。
   if (patchPath) result.patchPath = patchPath
-  for (const key of ['projectRoot', 'bmadDir', 'coreVersion']) {
-    if (result[key] == null) delete result[key]
-  }
+  if (projectRoot) result.projectRoot = projectRoot
+  if (bmadDir) result.bmadDir = bmadDir
+  const coreVersion = data.modules.find((m) => m.code === 'core-tools')?.version
+  if (coreVersion) result.coreVersion = coreVersion
   return result
 }
 
 async function runToggle(args, exec, config) {
-  const code = typeof args?.module === 'string' ? args.module.trim() : ''
+  let code = typeof args?.module === 'string' ? args.module.trim() : ''
   const wanted = args?.enabled
   // 注意：base 里不放 patchPath。dsh 0.2.2-rc.x 会按 output.schema 严格校验，
   // patchPath 声明成 string，任何 { ...base } 分支带 null 都会被判成非法输出。
-  // 解析到补丁后各分支自己显式给字符串。
   const base = {
     status: 'noop',
     changed: false,
@@ -488,30 +435,22 @@ async function runToggle(args, exec, config) {
     notes: [],
   }
   if (!code) return { ...base, status: 'invalid', notes: ['缺少 module 参数'] }
-  await bootstrapBmad(config)
   if (typeof wanted !== 'boolean') return { ...base, status: 'invalid', notes: ['enabled 必须是布尔值'] }
-  if (code === 'core') {
+
+  // 兼容旧 code 与别名：core → core-tools，bmm → method，loop → bmad-loop，cis → creative
+  if (code === 'core') code = 'core-tools'
+  code = resolveModuleCode(loadRegistry(), code)
+  base.module = code
+
+  if (code === 'core-tools' || ALWAYS_MODULES.has(code)) {
     return {
       ...base,
       status: 'not-toggleable',
-      notes: ['core 是所有模块的地基（安装器每次都装），不参与启用/停用。'],
+      notes: [`${code} 是所有模块的地基（始终随包提供），不参与启用/停用。`],
     }
   }
 
-  const located = locate(args, exec, config)
-  const targetDir = located?.projectRoot ?? resolveBmadHome(config)
-  const bmadDir = located?.bmadDir ?? join(targetDir, '_bmad')
   const patchPath = resolvePatchPath(config)
-  // 工作区该有的输出目录：任一工具被调用就保证它存在。
-  // 从浏览器端（卡片开关）调进来时没有 session，别在宿主进程的 cwd 里乱建目录。
-  const workspace = exec?.agent?.session?.header?.cwd
-  if (workspace) {
-    try {
-      ensureOutputDir(workspace, config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER)
-    } catch {
-      /* 建不了就跳过，安装器/列表里会各自再报 */
-    }
-  }
   if (!patchPath) {
     return {
       ...base,
@@ -520,14 +459,15 @@ async function runToggle(args, exec, config) {
     }
   }
 
-  const current = enabledModuleCodes(bmadDir)
-  if (!wanted && !current.includes(code)) {
+  const skillsRoot = bundledSkillsDir()
+  const current = enabledModuleCodes(skillsRoot)
+  if (!current.includes(code)) {
     return {
       ...base,
       status: 'module-not-installed',
       notes: [
-        `已安装集合里没有 ${code}，停用无从谈起。当前启用：${current.join(', ') || '（无）'}`,
-        '先跑一次 bmad_update 把全部模块装齐，再开关。',
+        `插件包快照里没有模块 ${code}，${wanted ? '启用' : '停用'}无从谈起。当前随包携带：${current.join(', ') || '（无）'}`,
+        '7.x 的模块随插件包快照提供；可用 bmad_modules_list 查看模块与别名。',
       ],
     }
   }
@@ -573,36 +513,18 @@ async function runToggle(args, exec, config) {
 }
 
 async function runUpdate(args, exec, config) {
-  const located = locate(args, exec, config)
-  const targetDir = located?.projectRoot ?? resolveBmadHome(config)
-  const bmadDir = located?.bmadDir ?? join(targetDir, '_bmad')
   const workspace = sessionCwd(exec)
-  let outputDir = null
-  try {
-    outputDir = ensureOutputDir(workspace, config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER)
-  } catch {
-    outputDir = null
-  }
+  const explicit = typeof args?.projectRoot === 'string' ? args.projectRoot.trim() : ''
+  const located = locateBmad({ projectRoot: args?.projectRoot, cwd: workspace })
+  const targetDir = located?.projectRoot ?? (explicit || workspace)
+  const action = typeof args?.action === 'string' ? args.action : 'update'
 
-  // 模块集合：默认一次装齐注册表里所有未废弃模块（插件要"全部封装"）；
-  // 只有显式传 modules=逗号串 时才按指定的装。
-  const explicit = typeof args?.modules === 'string' ? args.modules.trim() : ''
-  let modules
-  if (explicit) {
-    modules = explicit.split(',').map((s) => s.trim()).filter(Boolean)
-  } else {
-    const { modules: registryModules } = loadRegistry({
-      projectRoot: targetDir,
-      cwd: workspace,
-      registryPath: args?.registryPath,
-    })
-    modules = allRegistryModules(registryModules)
-      .filter((m) => !m.deprecated)
-      .map((m) => m.code)
-  }
-  const language = args?.language ?? config?.language ?? DEFAULT_LANGUAGE
-  // 已装过就沿用 manifest.ides；全新安装才需要一个 IDE 值（安装器非交互模式强制要求）
-  const tools = resolveTools(bmadDir, DEFAULT_TOOLS)
+  // 模块集合：默认注册表里全部模块（插件要"全部封装"）；只有显式传 modules=逗号串 时才按指定的装。
+  const explicitModules = typeof args?.modules === 'string' ? args.modules.trim() : ''
+  const modules = explicitModules
+    ? explicitModules.split(',').map((s) => s.trim()).filter(Boolean)
+    : loadRegistry().modules.map((m) => m.code)
+
   const base = {
     executed: false,
     via: '',
@@ -618,25 +540,14 @@ async function runUpdate(args, exec, config) {
 
   let invocation
   try {
-    invocation = buildInstallCommand({
-      targetDir,
-      action: args?.action ?? 'update',
-      channel: args?.channel,
-      // 默认 --no-shims：不往磁盘铺任何 IDE 接入文件（这套是给 dsh 用的，不是给别的 IDE）
-      shims: args?.shims ?? false,
-      modules,
-      tools,
-      userName: typeof args?.userName === 'string' && args.userName.trim() ? args.userName.trim() : undefined,
-      language,
-      outputFolder: config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER,
-    })
+    invocation = buildCliInvocation({ action, targetDir, modules })
   } catch (error) {
     return { ...base, status: 'invalid', notes: [String(error?.message ?? error)] }
   }
 
-  let commandLine = [invocation.command, ...invocation.args].join(' ')
+  const commandLine = [invocation.command, ...invocation.args].join(' ')
   const afterModules = () =>
-    readInstalledModules(bmadDir).map((m) => `${m.code}${m.version ? `@${m.version}` : ''}`)
+    readBundledModules(bundledSkillsDir()).map((m) => `${m.code}${m.version ? `@${m.version}` : ''}`)
 
   if (args?.dryRun === true) {
     return {
@@ -647,68 +558,20 @@ async function runUpdate(args, exec, config) {
       modules: afterModules(),
       notes: [
         'dryRun：只组装了命令，没有执行。',
-        `目标目录：${targetDir}（${located?.global ? '全局安装' : located ? '项目内安装' : '尚未安装，执行即首次安装'}）`,
-        `工作区输出目录：${outputDir ?? '（未创建）'}`,
+        `目标目录：${targetDir}（v7 安装器把 skill 装到该项目的 IDE skills 目录，如 .claude/skills）`,
+        ...(action === 'install' ? [`模块集合（--modules）：${modules.join(', ') || '（空）'}`] : []),
       ],
     }
   }
 
-  let result = await runInstaller({ ...invocation, cwd: targetDir })
-  let degradedNote = ''
-  // 外部模块要 git clone（访问 GitHub），网络不通会让整次安装失败。
-  // 先退到内置模块把 BMAD 装起来，别让用户一个模块都用不上。
-  if (!result.ok && !result.timedOut && modules.length > 1) {
-    const fallback = buildInstallCommand({
-      targetDir,
-      action: args?.action ?? 'update',
-      channel: args?.channel,
-      shims: args?.shims ?? false,
-      modules: ['bmm'],
-      tools,
-      userName:
-        typeof args?.userName === 'string' && args.userName.trim() ? args.userName.trim() : undefined,
-      language,
-      outputFolder: config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER,
-    })
-    const retry = await runInstaller({ ...fallback, cwd: targetDir })
-    if (retry.ok) {
-      degradedNote =
-        '外部模块没装上（安装器要 git clone 各模块仓库，多半是访问不了 GitHub）；已退到内置模块 bmm 重试成功。网络恢复后再跑一次 bmad_update 就能补齐。'
-      result = retry
-      invocation = fallback
-    }
-  }
-  commandLine = [invocation.command, ...invocation.args].join(' ')
+  const result = await runInstaller({ ...invocation, cwd: targetDir })
   const notes = []
-  notes.push(`语言：${language}（沟通 + 文档输出）；输出目录：${config?.outputFolder ?? DEFAULT_OUTPUT_FOLDER}。`)
-  notes.push(
-    typeof args?.userName === 'string' && args.userName.trim()
-      ? `用户名按参数写入：${args.userName.trim()}`
-      : '没传 userName：安装器沿用核心配置里已存的用户名（首次安装则取系统用户名）。',
-  )
-  notes.push(`模块集合（--modules）：${modules.join(',') || '（空）'}`)
+  if (action === 'install') notes.push(`模块集合（--modules）：${modules.join(', ') || '（空）'}`)
+  notes.push('v7 的官方 CLI 通过 npx skills 从 GitHub 拉取模块（需要网络）；dsh 里实际使用的 skill 始终是插件包内快照，升级插件版本即可拿到新版 skill。')
   if (result.timedOut) notes.push('安装器超时（10 分钟），已终止；输出可能不完整。')
   if (!result.ok && !result.timedOut) notes.push(`安装器退出码 ${result.exitCode}，看 stderr 定位原因。`)
-  // 实测：manifest 里没记录过 ides 的项目，非交互更新会被安装器要求补 --tools
-  if (!result.ok && /--tools is required/.test(`${result.stderr}${result.stdout}`)) {
-    notes.push('安装器要求 --tools：调用时传 tools，或先把 manifest.ides 补上。')
-  }
-  // 安装器会把 skill 正文铺成 <目标目录>/.claude/skills（--no-shims 拦不住，_bmad/ 里没有正文）。
-  // 这些 skill 插件包里已经自带（skills/bmad-*），安装产物直接丢掉，不留 IDE 入口目录。
-  const ideDir = join(targetDir, '.claude')
-  if (result.ok && existsSync(ideDir)) {
-    try {
-      rmSync(ideDir, { recursive: true, force: true })
-      notes.push('已清掉安装器铺的 .claude/skills（skill 由插件包自带，不需要落任何用户目录）。')
-    } catch (error) {
-      notes.push(`清 .claude/skills 失败（不影响使用）：${String(error?.message ?? error)}`)
-    }
-  }
-  if (degradedNote) notes.push(degradedNote)
   if (result.ok) {
-    notes.push('更新完成，模块列表已重新读取；新增/升级的模块可用 bmad_modules_list 查看。')
-    // 装完模块后 skill 归属表可能变了，让宿主重扫一次
-    refreshSkills()
+    notes.push('安装器执行完成；插件内的模块清单仍以包内快照为准，可用 bmad_modules_list 查看。')
   }
 
   return {
@@ -736,10 +599,10 @@ function tail(value, limit) {
 function renderList(value) {
   const lines = []
   if (!value.installed) {
-    lines.push(`BMAD：未安装（${value.bmadHome ?? '未知目录'} 下没有 _bmad/）`)
-    lines.push('首次安装：调一次 bmad_update（可先 dryRun 看命令），会按 --modules 装到全局主目录。')
+    lines.push(`BMAD：运行时尚未就绪（${value.projectRoot ?? value.bmadHome ?? '当前工作区'} 下没有 _bmad/）`)
+    lines.push('7.x 的 _bmad/ 由官方 setup.py 生成，需要本机 Python 3.11+ 或 uv；看下方说明。')
   } else {
-    lines.push(`BMAD ${value.global ? '全局安装' : '项目内安装'}：${value.projectRoot}`)
+    lines.push(`BMAD 7.x 项目：${value.projectRoot}`)
     lines.push(`核心版本：${value.coreVersion ?? '未知'}    补丁：${value.patchPath ?? '（未解析到）'}`)
     lines.push(`工作区输出目录：${value.outputDir ?? '（未创建）'}`)
   }
@@ -749,15 +612,15 @@ function renderList(value) {
   const available = value.modules.filter((m) => !m.installed)
 
   if (onList.length) {
-    lines.push('', `已安装·启用（${onList.length}）：`)
+    lines.push('', `已随包提供·启用（${onList.length}）：`)
     for (const m of onList) lines.push(`  [x] ${m.code}  ${m.name}${m.version ? ` ${m.version}` : ''}`)
   }
   if (offList.length) {
-    lines.push('', `已安装·停用（${offList.length}，其 skill 不参与 dsh）：`)
+    lines.push('', `已随包提供·停用（${offList.length}，其 skill 不参与 dsh）：`)
     for (const m of offList) lines.push(`  [ ] ${m.code}  ${m.name}${m.version ? ` ${m.version}` : ''}`)
   }
   if (available.length) {
-    lines.push('', `可安装未安装（${available.length}）：`)
+    lines.push('', `注册表里有但未随包携带（${available.length}）：`)
     for (const m of available) {
       lines.push(`  + ${m.code}  ${m.name}${m.deprecated ? '  [已弃用]' : ''}`)
     }
@@ -785,9 +648,9 @@ function renderToggle(value) {
 }
 
 function renderUpdate(value) {
-  const lines = [`更新状态：${value.status}（${value.via || '未执行'}）`, `命令：${value.command}`]
+  const lines = [`安装器状态：${value.status}（${value.via || '未执行'}）`, `命令：${value.command}`]
   if (value.projectRoot) lines.push(`项目：${value.projectRoot}`)
-  if (value.modules?.length) lines.push(`当前模块：${value.modules.join(', ')}`)
+  if (value.modules?.length) lines.push(`插件包内模块：${value.modules.join(', ')}`)
   if (value.stdoutTail) lines.push('', '--- stdout ---', value.stdoutTail)
   if (value.stderrTail) lines.push('', '--- stderr ---', value.stderrTail)
   for (const note of value.notes ?? []) lines.push('', `注：${note}`)

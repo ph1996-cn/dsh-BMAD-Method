@@ -17,7 +17,6 @@
     "client.js",
     "lib",
     "skills",
-    "bmad-home",
     "cordis.patch.yml",
     "locale",
     "icon.svg",
@@ -47,7 +46,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.5",
-    "bmad-method": "6.12.4",
+    "bmad-method": "7.2.1",
     "yaml": "^2.9.1"
   },
   "scripts": {

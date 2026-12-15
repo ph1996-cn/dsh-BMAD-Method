@@ -1,41 +1,24 @@
 # dsh-BMAD-Method
 
-把 [BMAD-Method](https://github.com/bmad-code-org/BMAD-METHOD) 整套装进 dsh 里。装完插件就能用，不用自己跑 `npx bmad-method install`。
+把 [BMAD-Method](https://github.com/bmad-code-org/BMAD-METHOD) **7.x** 的 skill 与模块开关装进 dsh。插件随包携带从上游 6 个模块拉取的 skill 快照，并通过官方 `setup.py` 按项目生成 `_bmad/` 运行时；不用自己跑 `npx bmad-method install`。
 
-两份 README 并存：这份是简体中文，英文版见 [README.en.md](./README.en.md)。
+简体中文 | [English](./README.en.md)
 
-![兼容 dsh](https://img.shields.io/badge/dsh-0.2.0--rc.1%20~%200.2.2--rc.1-blue) ![license](https://img.shields.io/badge/license-MIT-green)
+![兼容 dsh](https://img.shields.io/badge/dsh-0.2.x%20~%200.3.x-blue) ![license](https://img.shields.io/badge/license-MIT-green)
 
 ---
 
 ## 这是什么
 
-BMAD-Method 是一套「先想清楚，再写代码」的开发方法。它把工作拆给不同角色：分析师做调研、产品经理写 PRD、架构师定方案、开发写代码、测试把关，一路产出从需求到实现的文档。
+BMAD-Method 7.x 把工作拆成独立 skill（每个 skill 一个目录：`SKILL.md` + 脚本），模块归属由各模块的 `bmod.toml` 声明。本插件：
 
-原版要你自己装、自己选模块、自己管一堆散落的文件。这个插件把整套东西打包带进来了：
+- **随包带快照**：`skills/` 有 39 个可调用 skill（来自 `core-tools` / `method` / `toolsmith` / `tea` / `bmad-loop` / `creative` 六个模块）和 5 个 `bmod-*` 记录目录（给安装器读的元数据，不作为 skill 暴露）
+- **原生桥接**：通过 dsh 的 SkillProvider 直接暴露快照，不往 `~/.dsh/skills` 写文件
+- **项目本地运行时**：首次调用 skill 或列模块时，在会话工作区调用官方 `skills/bmad/scripts/setup.py`（优先 uv，没有 uv 时直接用本机 Python 3.11+），生成 `<工作区>/_bmad/` 配置与脚本副本
+- **模块可开关**：关掉某个模块，它的 skill 下一轮就不再出现；文件一个都不删
+- **支持更新**：`bmad_update` 调用官方 v7 CLI；但 dsh 里实际用的 skill 始终来自包内快照，更新 skill 靠升级插件
 
-- **7 个模块全在插件包里**，你机器上不用另外装 BMAD
-- **90 个角色和流程**，从「帮我头脑风暴」到「审一遍这段代码」
-- **第一次打开就铺好**，46 毫秒，不跑安装器、不联网
-- **不用的模块关掉**，它的 skill 就不再出现，文件一个都不删
-- **更新插件就是更新 BMAD**，不用再单独管 BMAD 的版本
-
----
-
-## 装完之后能干什么
-
-直接用中文说你要做什么，对得上就用对应的 skill：
-
-| 你说 | 它做什么 |
-| --- | --- |
-| 「帮我写个 PRD」 | 走 `bmad-prd`，产出结构化需求文档 |
-| 「让 Winston 看看这个架构」 | 切到架构师角色 `bmad-agent-architect` |
-| 「跑一遍代码审查」 | 走 `bmad-code-review`，多个视角并行审 |
-| 「把需求拆成故事」 | 走 `bmad-create-epics-and-stories` |
-| 「这功能怎么做测试」 | 走 `bmad-testarch-test-design` |
-| 「我有个想法，帮我掂量掂量」 | 走 `bmad-forge-idea` |
-
-也可以敲 `/bmad-` 看补全，90 个都在。
+> 7.x 与 6.x 的目录/运行时结构不同。旧版本的 `~/.dsh/bmad-method` 全局运行时、`bmad-home/`、junction 铺装已全部移除；从 0.2.x 升级请先卸载旧包再装新版。
 
 ---
 
@@ -43,8 +26,10 @@ BMAD-Method 是一套「先想清楚，再写代码」的开发方法。它把�
 
 ### 前提
 
-- dsh **0.2.x / 0.3.x**（`>=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`，`0.2.1-rc.x`、`0.2.2-rc.x`、`0.3.0-rc.x` 这类预发布版也算在内）
-- 装完要**重启一次 dsh**，插件才会被加载
+- dsh **0.2.x / 0.3.x**（`>=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0`）
+- Node `^22.19.0 || >=24`
+- 本机有 **uv** 或 **Python 3.11+**（二选一，运行时生成 `_bmad/` 用；没有也能看到 skill，只是 `_bmad/` 不会生成，正文会给出提示）
+- 首次装完要**重启一次 dsh**
 
 ### 方式一：插件市场（最省事）
 
@@ -62,176 +47,41 @@ BMAD-Method 是一套「先想清楚，再写代码」的开发方法。它把�
 ### 方式三：命令行
 
 ```bash
-# 从 GitHub 装
 dsh plugin --profile desktop add github:ph1996-cn/dsh-BMAD-Method
-
-# 或者从 npm 装（同一个包，两条路等价）
+# 或者从 npm 装（同一个包）
 dsh plugin --profile desktop add dsh-bmad-method
 ```
 
-`--profile` 填你实际在用的那个 —— 桌面版是 `desktop`。装完重启 dsh。
-
-### 怎么确认装好了
-
-重启后打开 **设置 → 插件 → dsh-BMAD-Method**，看到这三块就对了：
-
-| 块 | 应该看到 |
-| --- | --- |
-| 设置 | 用户名、语言、工作区输出目录，三个输入框 |
-| 模块开关 | 7 个模块各一行（`core` 不在这里，它是地基，关不掉） |
-| 包含的组件 | 只有 1 行，就是插件自己 |
-
-第一次打开这张卡片时，插件会自动把 BMAD 运行时铺到 `~/.dsh/bmad-method`（46 毫秒，不联网），不用点任何按钮、不用跑任何命令。
-
-### 钉住版本
-
-不想被以后的更新带走，把版本写进 profile 的 `dependencies`：
-
-```jsonc
-// 从 GitHub 装的
-"dsh-bmad-method": "github:ph1996-cn/dsh-BMAD-Method#v0.2.4"
-
-// 从 npm 装的
-"dsh-bmad-method": "^0.2.4"
-```
-
-> npm 上目前稳定可用的是 `0.2.3`（`0.2.4` 还在上架队列里）。急着钉版本就把上面的 `0.2.4` 换成 `0.2.3`。
-
-### 包名和显示名不是同一个东西
-
-npm 包名是 `dsh-bmad-method`（npm 只收小写），仓库和界面上显示的是 `dsh-BMAD-Method`。
-
-**从 0.1.x 升级**要先卸旧包 —— `dsh-BMAD-Method` 和 `dsh-bmad-method` 在 dsh 眼里是两个插件，两个都装着会同时加载两次。
+`--profile` 填你实际在用的那个 —— 桌面版是 `desktop`。装完重启 dsh。npm 包名是 `dsh-bmad-method`（小写），界面显示名是 `dsh-BMAD-Method`。
 
 ---
 
-## 第一次打开
+## 装完之后
 
-重启后打开 **设置 → 插件 → dsh-BMAD-Method**，会看到三块。
+### 模块开关
 
-### 一、设置
+**设置 → 插件 → dsh-BMAD-Method** 卡片里只有模块开关列表（v7 的用户名/语言/输出目录由项目自己的 `_bmad/config.toml` 管理，设置卡片不再提供输入框）。也可以直接对模型说关掉/打开某个模块，或调用 `bmad_module_toggle`。
 
-| 项 | 说明 |
-| --- | --- |
-| **用户名** | 写进 BMAD 配置的 `user_name`，它跟你对话时用这个名字 |
-| **语言** | 沟通和文档输出用哪种语言，默认「简体中文」 |
-| **工作区输出目录** | 产出的文件放哪，默认 `_bmad-output`（相对你的工作区） |
-
-改完点保存，立即生效。
-
-### 二、模块开关
-
-七个模块一行一个，右边一个开关。详见下面「模块开关」那节。
-
-### 三、包含的组件
-
-这里只有一行，就是插件自己。这是 dsh 插件页的固定结构 —— 模块开关在上面那块，不在这里。
-
-> 第一次打开卡片时，插件会自动把 BMAD 运行时铺到 `~/.dsh/bmad-method`（46 毫秒，不联网）。你不用点任何按钮，也不用跑任何命令。
-
----
-
-## 模块开关
-
-开关只决定**这个模块参不参与**，不动任何文件。
-
-- 关掉 `bmm` → 它的 21 个 skill 立刻从 skill 清单消失，模型再也看不到
-- 重新打开 → 又回来
-- **模块文件一个都不删**，随时能开回来
-
-状态写在 dsh 的 profile 配置（`cordis.patch.yml`）里，用的就是 dsh 原生插件开关那个 `disabled: true` 字段。所以重启 dsh 后状态还在，也不会有第二份状态表。
-
-`core` 是地基模块，没有开关 —— 关掉它，别的模块的脚本就找不到公共配置了。
-
-> 停用模块后**不用重启 dsh**，skill 清单每次构建都现读补丁。但如果你改的是插件代码本身，还是要重启。
-
----
-
-## 90 个 skill 都是什么
-
-全部随插件包提供，**不落你的任何目录**（`~/.dsh/skills` 里应该是 0 个 bmad/gds skill）。
-
-| 模块 | skill 数 | 都是些什么 |
+| 模块 code | skill 数 | 内容 |
 | --- | --- | --- |
-| `bmm` | 21 | 主力：PRD、架构、故事、代码审查、回顾、头脑风暴 |
-| `gds` | 33 | 游戏开发：GDD、游戏架构、试玩计划、游戏测试 |
-| `cis` | 10 | 创意：设计思维、创新策略、故事叙述、问题解决 |
-| `tea` | 10 | 测试架构：测试设计、ATDD、CI 流水线、可追溯矩阵 |
-| `core` | 8 | 公共：帮助、头脑风暴、定制、深度调研、评审 |
-| `bmb` | 5 | 造模块用：造 agent、造工作流、造模块 |
-| `bmad-loop` | 3 | 无人值守开发循环 |
+| `core-tools` | 11 | 公共：头脑风暴、深度调研、定制、评审等（地基，不可停用） |
+| `method`（别名 `bmm`） | 13 | 主力开发流程：分析、PRD、架构、建故事、构建、评审、回顾 |
+| `toolsmith` | 2 | 造 skill / 代理 / 模块（含 evals） |
+| `tea` | 9 | 测试架构：测试设计、自动化、NFR、可追溯矩阵 |
+| `bmad-loop`（别名 `loop`） | 3 | 无人值守开发循环 |
+| `creative`（别名 `cis`） | 1 | 创意总监 |
+| `founder` | 0 | 上游注册表有，但未随快照携带：显示「未安装」，不可开关 |
 
----
+- 共 **39 个**可调用 skill，`/bmad-` 补全可见
+- 关掉某模块 → 它的 skill 从清单消失，重新打开即回来；**文件不删**
+- 状态只写 dsh profile 的 `cordis.patch.yml`（`- id: bmad-module-<code>` + `disabled: true`），没有第二份状态表；**热生效，不用重启 dsh**（改插件代码本身才要重启）
+- `core-tools` 是地基，关不掉（返回 `not-toggleable`）
 
-## 更新
+### 运行时 `_bmad/`
 
-**更新插件 = 更新 BMAD**，一条命令：
+7.x 是**项目本地**语义：每个用到 BMAD 的工作区各有一份 `_bmad/`（配置 + 脚本副本），产物默认写到 `_bmad-output/`。插件在你首次调用 bmad skill 或执行 `bmad_modules_list` 时，针对当前会话工作区调用官方 `setup.py` 按默认回答生成，已存在则跳过。
 
-```bash
-dsh plugin --profile desktop update dsh-bmad-method
-```
-
-`--profile` 换成你实际在用的那个（桌面版是 `desktop`）。更新完重启 dsh。
-
-不用卸载重装 —— dsh 的「安装」对已装插件会直接拒绝（`already-installed`），只能走包管理器更新。
-
----
-
-## 卸载
-
-在插件页点「卸载」即可。dsh 会删掉 npm 包和 profile 里的声明，但**不会**动这一处：
-
-| 位置 | 是什么 | 卸载后 |
-| --- | --- | --- |
-| `~/.dsh/bmad-method/` | BMAD 运行时 + 你的 `custom/` 定制 | **留着**（约 34 KB） |
-
-这是故意不删的：里面有你自己的 `custom/` 覆盖文件，删插件顺手删掉它，重装就全丢了。而且 dsh 的卸载流程不执行插件代码（只 `pnpm remove` + 改 profile），插件没有机会自己去清。
-
-想彻底干净，手动删：
-
-```powershell
-Remove-Item -Recurse -Force "$env:USERPROFILE\.dsh\bmad-method"
-```
-
-**卸载前想留定制**，先把它拷出来：
-
-```powershell
-Copy-Item -Recurse "$env:USERPROFILE\.dsh\bmad-method\_bmad\custom" "$env:USERPROFILE\Desktop\bmad-custom-backup"
-```
-
-> 那 34 KB 里只有会被写入的配置（`config.toml`、7 个模块的 `config.yaml`、`custom/`、`render/`）。`scripts/` 与 `_config/` 这两大块（合计 309 KB）是指向插件包内的**目录联接**，不占你的空间，插件升级时会自动跟到新版；删掉 `~/.dsh/bmad-method` 时也只删链接，不会碰到插件包里的文件。
->
-> 极少数情况下建不了链接（插件装在别的盘、非 NTFS、组策略禁用重解析点），会自动退回复制那 309 KB —— 功能一样，只是多占点空间。
-
----
-
-## 兼容的 dsh 版本
-
-| 项 | 值 |
-| --- | --- |
-| **dsh** | `>=0.2.0-rc.1 <0.2.1 \|\| >=0.2.1-rc.1 <0.2.2 \|\| >=0.2.2-rc.1 <0.3.0-0 \|\| >=0.3.0-rc.2 <0.4.0-0`（整个 0.2.x 与 0.3.x，含预发布） |
-| **实测跑通** | `0.2.1-rc.3`、`0.2.1-rc.5`、`0.2.2-rc.1` |
-| **Node** | `^22.19.0 \|\| >=24` |
-
-声明在 `package.json` 的 `engines` 里：
-
-```json
-"engines": { "node": "^22.19.0 || >=24", "dsh": ">=0.2.0-rc.1 <0.2.1 || >=0.2.1-rc.1 <0.2.2 || >=0.2.2-rc.1 <0.3.0-0 || >=0.3.0-rc.2 <0.4.0-0" }
-```
-
-> **为什么写得这么绕**：node-semver 有个坑 —— 预发布版本（`0.2.1-rc.5`、`0.2.2-rc.1`、`0.3.0-rc.2`）只有范围里存在一个**元组完全相同且带预发布标签**的比较符时才被放行。看起来更简洁的 `>=0.2.0-rc.1 <0.3.0` 里只有 `0.2.0` 和 `0.3.0` 两个元组，**匹配不到 `0.2.1-rc.5`**。所以 `0.2.1`、`0.2.2`、`0.3.0` 每一段都得显式列出来。
-
-插件只依赖 dsh 的**公开契约**，不碰私有内部模块，也不 pin 任何 `@deepseek-ai/dsh-*` 依赖：
-
-| 用到的能力 | 怎么用 |
-| --- | --- |
-| 注册工具 | `ctx.tools.register()` |
-| 提供 skill | `ctx.skills.registerProvider()` |
-| 设置表单 | `export const Config`（Schemastery schema） |
-| 浏览器半端 | `dsh.client` + `ctx.slots.inject()` |
-| 卡片接口 | `ctx.webServer.register({ kind: 'prefix' })` |
-
-这五处在 `0.2.1-rc.5`、`0.2.2-rc.1` 与 `0.3.0-rc.2` 的发布包里都逐条核对过，签名没变（0.3.0 给 `webServer` 路由加了默认 `auth: 'required'`，浏览器同源请求带认证 cookie，不受影响）。所以同在已声明范围内的小版本升级不需要跟着改版本号。
+本机没有 `uv` 时，skill 正文开头会追加一条运行环境说明：把上游写的 `uv run …` 改用本机 Python 3.11+ 直接运行同一脚本，参数不变。
 
 ---
 
@@ -239,11 +89,44 @@ Copy-Item -Recurse "$env:USERPROFILE\.dsh\bmad-method\_bmad\custom" "$env:USERPR
 
 | 工具 | 参数 | 作用 |
 | --- | --- | --- |
-| `bmad_modules_list` | `projectRoot?` `registryPath?` | 列出已装 / 可装模块、版本、开关状态 |
-| `bmad_module_toggle` | `module` `enabled` | 开关一个模块（只写状态，不装卸文件） |
-| `bmad_update` | `userName?` `modules?` `channel?` `language?` | 跑官方安装器更新或补装模块 |
+| `bmad_modules_list` | `projectRoot?` `registryPath?` | 列出模块、版本、是否随包携带、开关状态；顺带确保当前工作区的 `_bmad/` 存在 |
+| `bmad_module_toggle` | `module` `enabled` | 开关一个模块（只写 profile 补丁，不装卸文件）；兼容旧 code/别名 |
+| `bmad_update` | `modules?` `channel?` `dryRun?` | 组装/调用官方 v7 CLI（install / update / status）；`dryRun` 只返回命令，不执行不删目录 |
 
-平时用不上 `bmad_update` —— 运行时随插件走。只有两种情况需要它：上游发了新版本，或者要补装被降级跳过的外部模块。
+`bmad_update` 的 install/update 走官方 CLI（优先包内 `node_modules/bmad-method/bin/bmad-method.js`，否则 `npx -y bmad-method@latest`），从 GitHub 拉模块，需要网络。dsh 里生效的 skill 来自包内快照，升级插件才会更新。
+
+---
+
+## 更新
+
+**更新插件 = 更新随包 skill 快照**：
+
+```bash
+dsh plugin --profile desktop update dsh-bmad-method
+```
+
+`--profile` 换成你实际在用的那个。更新完重启 dsh。`add` 不会更新已装包，只会报 `already-installed` 或在缺时装。
+
+---
+
+## 卸载
+
+在插件页点「卸载」即可。插件不把运行时装进 `~/.dsh`；卸载后各工作区里已生成的 `<工作区>/_bmad/` 与 `_bmad-output/` 是你项目自己的文件，会留在原地（需要的话自行备份/删除）。
+
+> 从 0.2.x 升级到 0.3.x：旧版曾把运行时铺到 `~/.dsh/bmad-method`。确认不再需要后可手动清理：`Remove-Item -Recurse -Force "$env:USERPROFILE\.dsh\bmad-method"`（有 `custom/` 定制请先拷贝出来）。
+
+---
+
+## 兼容的 dsh 版本
+
+| 项 | 值 |
+| --- | --- |
+| **dsh** | `>=0.2.0-rc.1 <0.2.1 \|\| >=0.2.1-rc.1 <0.2.2 \|\| >=0.2.2-rc.1 <0.3.0-0 \|\| >=0.3.0-rc.2 <0.4.0-0` |
+| **Node** | `^22.19.0 \|\| >=24` |
+
+`engines.dsh` 在 `package.json` 顶层与 `dsh.engines.dsh` 两处同值。预发布版本需要范围里存在同元组带预发布标签的比较符，所以 0.2.0/0.2.1/0.2.2/0.3.0 每段都显式列出。
+
+只依赖 dsh 公开契约：`ctx.tools.register()`、`ctx.skills.registerProvider()`、`export const Config`（Schemastery）、`dsh.client` + `ctx.slots.inject()`、`ctx.webServer.register({ kind: 'prefix' })`。
 
 ---
 
@@ -251,15 +134,13 @@ Copy-Item -Recurse "$env:USERPROFILE\.dsh\bmad-method\_bmad\custom" "$env:USERPR
 
 | 现象 | 原因 | 怎么办 |
 | --- | --- | --- |
-| 插件页看不到 BMAD 设置卡片 | 插件没加载 | 确认 **设置 → 插件** 里它是启用状态，然后重启 dsh |
-| 模块全显示「未安装」 | 首次打开还没铺运行时 | 刷新一下卡片（打开即自举），或跑一次 `bmad_modules_list` |
-| 模块开关点了没反应 | 找不到 profile 补丁 | 卡片底部会写清原因；确认插件挂在某个 profile 上 |
-| 产出文件跑到系统临时目录 | 旧版本 bug | 更新到 `0.1.1` 及以上 |
-| skill 里报 `TOML file not found` | 旧版本占位符没展开 | 更新到 `0.1.1` 及以上 |
-| 更新完还是旧代码 | `add` 不会更新已装包，只会在缺的时候装 | 用 `dsh plugin --profile desktop update dsh-bmad-method` |
-| 外部模块装不上 | 安装器要 `git clone` 各模块仓库 | 确认能访问 GitHub；装不上会自动降级为内置模块，BMAD 仍可用 |
-
-还有个常见误会：BMAD 装在 `~/.dsh/bmad-method`（**全局**），不会在你的项目里建 `_bmad/`。你的项目里只会多出 `_bmad-output/` 这个产物目录。
+| 插件页看不到 BMAD 卡片 | 插件没加载或被停用 | 确认 **设置 → 插件** 里启用，然后重启 dsh |
+| skill 列不出来 | 包内 `skills/` 缺失或模块全被停用 | 确认补丁里没有对应 `disabled: true`；重装插件 |
+| `_bmad/` 没生成 | 本机没有 Python 3.11+ 或 uv | 装其一；skill 正文开头会写明原因，正文本身仍可用 |
+| 模块提示未安装 | `founder` 未随快照携带 | 正常现象，不可开关 |
+| 开关点了没反应 | 找不到 profile 补丁 | 卡片底部会写原因；确认 `patchPath` 或插件挂在某个 profile 上 |
+| 更新完还是旧版本 | `add` 不会更新已装包 | 用 `dsh plugin --profile desktop update dsh-bmad-method` |
+| skill 里 `uv run` 报找不到 uv | 本机无 uv | 按正文开头的提示改用 `python <skill>/scripts/x.py` |
 
 ---
 
@@ -268,65 +149,60 @@ Copy-Item -Recurse "$env:USERPROFILE\.dsh\bmad-method\_bmad\custom" "$env:USERPR
 ### 目录
 
 ```
-index.js              插件入口：三个工具 + 卡片接口
-client.js             浏览器半端：设置卡片 + 模块开关
+index.js              插件入口：三个工具 + 卡片接口 + skill provider 注册
+client.js             浏览器半：模块开关卡片（只 require react）
 cordis.patch.yml      包内补丁，只挂一行控制面
-bmad-home/_bmad/      BMAD 运行时模板（345 KB / 31 文件）：配置拷出去，scripts/_config 建链接
-skills/               90 个 skill + manifest.json（skill → 模块归属表）
-lib/bmad.js           BMAD 发现、安装器调用、运行时铺装
-lib/patch.js          profile 补丁的按行读写（不吃掉用户注释）
-lib/skills.js         SkillProvider 实现
-lib/template.js       模板铺装（junction + 配置改写）、跨模块同名键消歧
-lib/registry/         bmad-modules.yaml 内置快照（依赖没落地时的离线兜底）
+skills/               v7 快照：39 个可调用 skill + 5 个 bmod-* 记录目录
+lib/bmad.js           注册表、快照归属、Python/uv 探测、setup.py 调用、v7 CLI 命令组装
+lib/patch.js          profile 补丁按行读写（保留注释、失败回滚）
+lib/skills.js         BmadSkillProvider（占位符重写、禁用过滤、懒生成 _bmad）
+lib/registry/         bmad-modules.yaml 内置离线兜底
+scripts/sync-bmad.mjs 快照同步与自动发版脚本
+test/                 node --test 用例
 ```
 
 ### 换 BMAD 版本
 
 ```bash
-node scripts/sync-bmad.mjs            # 检查三方版本：0=已最新，10=有更新
-node scripts/sync-bmad.mjs --apply    # 有更新则重建 bmad-home/ 与 skills/
-node scripts/sync-bmad.mjs --publish  # 重建并自动发版（npm test 通过才发）
+node scripts/sync-bmad.mjs            # 检查版本：0=已最新，10=有更新
+node scripts/sync-bmad.mjs --apply    # 重建 skills/ 与注册表并跑 npm test
+node scripts/sync-bmad.mjs --publish  # 重建 + 测试 + bump + commit + lightweight tag + push + npm publish
 ```
 
-脚本做四件事：升 `bmad-method` 依赖 → 跑官方安装器铺临时目录 → 搬回旧快照的项目名 / 语言 / 用户名并覆盖两个快照目录 → 从 `skill-manifest.csv` 重生成 `skills/manifest.json`，最后 `npm test` 当门禁。
+`--apply` 对 `bmad-method` 包的 `modules.yaml` 里每个带 `source` 的模块，在一次性临时目录里跑官方 skills CLI（`skills add <source> -s '*' -a claude-code -y`），把产出的 `.claude/skills` 收进仓库 `skills/`；旧快照先备份，`npm test` 失败自动回滚。`--publish` 是唯一授权的自动发版通道；日常改代码**不要**自动 commit/push/publish。
 
-模板版本和 `node_modules/bmad-method` 对不上时，插件会自动退回跑安装器，不会把旧结构铺到新版本上。
+### 补丁写入
 
-### 补丁写入的安全性
-
-- `cordis.patch.yml` 一律**按行定点编辑**，不做 YAML 往返序列化 —— 你自己写的注释和条目原样保留（有测试守着）
-- 写盘走「临时文件 + rename」，写完立刻回读校验；校验失败把原内容写回并返回 `write-failed`
-- 工具**不缓存内存态**，`enabled` 每次从补丁文件现读
+- 按行定点编辑 `cordis.patch.yml`，不做 YAML 往返序列化，保留用户注释（有测试守着）
+- 临时文件 + rename 原子写，回读校验；失败写回原内容并返回 `write-failed`
+- 不缓存内存态，`enabled` 每次现读
 
 ### 测试
 
 ```bash
-npm test     # 17 个用例，1.5 秒
+npm test     # 10 个用例
 ```
 
-用假 ctx 真跑 `apply()`，覆盖：工具注册、模块发现、开关读写、重复停用幂等、用户注释不被破坏、`core` 不可停用、写盘失败回滚、命令组装、全局安装不落工作区、全新环境自举、模板 46ms 铺好 7 个模块、模块停用后 skill 消失、卡片接口（含跨站 403）、`Config` 三个字段全部 `.volatile()`、`engines.dsh` 覆盖预发布段。
+用假 ctx 真跑 `apply()`，覆盖：工具注册与 schema、模块清单、bmod.toml 解析、开关读写与别名、核心模块不可停用、未携带模块、写盘失败回滚、旧 code 兼容、真实 `setup.py` 在临时工作区生成 `_bmad/`、provider 列 39 个 skill 且停用模块后消失、占位符重写、卡片接口跨站 403、`dryRun` 不执行命令等。
 
-> `.volatile()` 是必须的：dsh 的 `volatileForm()` 只把标了 `.volatile()` 的字段放进设置页，一个都没有的话整个条目会被丢掉，界面上就不会出现这张卡片。
+> `Config` 里的 `userName/language/outputFolder` 是 v6 遗留，必须保留 `.volatile()`：dsh 的 `volatileForm()` 只把标了 `.volatile()` 的字段放进设置页，一个都没有的话整个条目会被丢掉，卡片就不会出现。
 
 ### 发版
 
 ```bash
-npm version 0.1.3 --no-git-tag-version
-git commit -am "chore: 发布 v0.1.3"
-git tag v0.1.3                    # ← 不要加 -a
-git push origin main v0.1.3
+npm version <x.y.z> --no-git-tag-version
+git commit -am "chore: 发布 v<x.y.z>"
+git tag v<x.y.z>                    # ← 必须是 lightweight，不要加 -a
+git push origin main v<x.y.z>
+npm publish --registry https://registry.npmjs.org/
 ```
 
-**tag 必须是 lightweight（别用 `git tag -a`）**。annotated tag 在 `refs/tags/` 里的 SHA 是 tag 对象自己的哈希，不等于它指向的 commit；插件市场按 SHA 匹配 commit，annotated tag 永远配不上，会把版本显示成 `v<40位commit哈希>` 而不是 `v0.1.3`。
-
-`v0.1.0` ~ `v0.1.2` 历史上是 annotated tag（所以市场里显示成 `v64339e3dad...` 那样），不追改；**从下一个版本起用 lightweight**。
+annotated tag 的 SHA 是 tag 对象自己的，不是 commit；插件市场按 SHA 匹配会显示成 `v<commit哈希>`。`--registry` 不能省（`~/.npmrc` 默认镜像只读）。
 
 ---
 
 ## License
 
-本仓库自身的代码以 MIT 发布，见 [LICENSE](./LICENSE)。
-
-随包分发的 BMAD-Method 内容（`bmad-home/`、`skills/`）版权归 **BMad Code, LLC**，同样按 MIT 分发——版权行、上游仓库清单、以及我们改了什么，全部列在 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
+本仓库自身代码以 MIT 发布，见 [LICENSE](./LICENSE)。随包分发的上游 skill 快照与注册表副本版权归 **BMad Code, LLC** 及各模块作者，按 MIT 分发；来源与我们的读取时改写见 [THIRD-PARTY-NOTICES.md](./THIRD-PARTY-NOTICES.md)。
 
 本插件是**非官方**社区项目，与 BMad Code, LLC 无隶属或背书关系。
